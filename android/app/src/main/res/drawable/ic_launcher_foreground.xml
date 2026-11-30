@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тории из public/icon.svg. Адаптивный значок — 108dp, видимая часть — 72dp
+     в центре, поэтому рисунок 64×64 сдвинут и уменьшен в эту область. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="26" android:translateY="26" android:scaleX="0.875" android:scaleY="0.875">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineCap="round"
+            android:pathData="M8,17 Q32,11 56,17 M14,27 L50,27 M19,22 L21,54 M45,22 L43,54" />
+    </group>
+</vector>

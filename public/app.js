@@ -216,8 +216,13 @@ function updatePageFromHash() {
   // Ссылка из push о разговоре: открыть комнату круга.
   const roomId = params.get("room");
   if (roomId) { params.delete("room"); history.replaceState(null, "", `#${activePage}${params.size ? `?${params}` : ""}`); openRoomFromInbox(roomId); }
+  // «Поделиться» на телефоне и ярлык «Записать» ведут на «#today?capture=…»:
+  // текст попадает в поле записи, а параметр уходит из адреса.
+  const captureText = params.get("capture");
+  if (captureText !== null) { params.delete("capture"); history.replaceState(null, "", `#${activePage}${params.size ? `?${params}` : ""}`); }
   for (const section of document.querySelectorAll(".app-page"))
     section.hidden = section.id !== activePage;
+  if (captureText !== null && activePage === "today") prefillCapture(captureText);
   document.body.classList.toggle('admin-mode', activePage === 'admin');
   for (const link of document.querySelectorAll("nav a")) {
     const on = link.getAttribute("href") === `#${activePage}`;
