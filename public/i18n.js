@@ -16,6 +16,34 @@ export function resolveLocale(requested = 'system', preferred = []) {
   }
   return 'ru';
 }
+// The device time zone stands for the visitor's location: no IP lookup and no
+// external service. Only zones whose country clearly speaks a supported
+// language are listed; everything else leaves the choice to the browser.
+const timeZonesByLocale = {
+  ru: ['Europe/Moscow', 'Europe/Kaliningrad', 'Europe/Samara', 'Europe/Volgograd', 'Europe/Saratov', 'Europe/Ulyanovsk', 'Europe/Astrakhan', 'Europe/Kirov', 'Europe/Simferopol',
+    'Asia/Yekaterinburg', 'Asia/Omsk', 'Asia/Novosibirsk', 'Asia/Barnaul', 'Asia/Tomsk', 'Asia/Novokuznetsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk', 'Asia/Chita', 'Asia/Yakutsk',
+    'Asia/Khandyga', 'Asia/Vladivostok', 'Asia/Ust-Nera', 'Asia/Magadan', 'Asia/Sakhalin', 'Asia/Srednekolymsk', 'Asia/Kamchatka', 'Asia/Anadyr',
+    'Europe/Minsk', 'Asia/Almaty', 'Asia/Qostanay', 'Asia/Aqtobe', 'Asia/Aqtau', 'Asia/Atyrau', 'Asia/Oral', 'Asia/Qyzylorda', 'Asia/Bishkek'],
+  de: ['Europe/Berlin', 'Europe/Busingen', 'Europe/Vienna', 'Europe/Zurich', 'Europe/Vaduz'],
+  fr: ['Europe/Paris', 'Europe/Monaco', 'Europe/Brussels', 'Europe/Luxembourg'],
+  es: ['Europe/Madrid', 'Atlantic/Canary', 'Africa/Ceuta', 'America/Argentina/', 'America/Buenos_Aires', 'America/Mexico_City', 'America/Cancun', 'America/Merida', 'America/Monterrey',
+    'America/Chihuahua', 'America/Ciudad_Juarez', 'America/Ojinaga', 'America/Hermosillo', 'America/Mazatlan', 'America/Bahia_Banderas', 'America/Tijuana', 'America/Matamoros',
+    'America/Bogota', 'America/Lima', 'America/Santiago', 'America/Punta_Arenas', 'America/Caracas', 'America/Guayaquil', 'America/La_Paz', 'America/Asuncion', 'America/Montevideo',
+    'America/Guatemala', 'America/El_Salvador', 'America/Tegucigalpa', 'America/Managua', 'America/Costa_Rica', 'America/Panama', 'America/Havana', 'America/Santo_Domingo', 'America/Puerto_Rico'],
+  'pt-BR': ['America/Sao_Paulo', 'America/Bahia', 'America/Fortaleza', 'America/Recife', 'America/Belem', 'America/Maceio', 'America/Araguaina', 'America/Santarem', 'America/Manaus',
+    'America/Cuiaba', 'America/Campo_Grande', 'America/Porto_Velho', 'America/Boa_Vista', 'America/Rio_Branco', 'America/Eirunepe', 'America/Noronha',
+    'Europe/Lisbon', 'Atlantic/Madeira', 'Atlantic/Azores'],
+  ja: ['Asia/Tokyo'],
+  en: ['Europe/London', 'Europe/Dublin', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix', 'America/Boise', 'America/Detroit',
+    'America/Indiana/', 'America/Kentucky/', 'America/North_Dakota/', 'America/Anchorage', 'America/Juneau', 'America/Sitka', 'America/Nome', 'Pacific/Honolulu',
+    'America/Toronto', 'America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Halifax', 'America/St_Johns', 'America/Regina', 'Australia/', 'Pacific/Auckland'],
+};
+// An entry ending with "/" covers a whole IANA region, e.g. America/Argentina/Cordoba.
+const timeZoneEntries = Object.entries(timeZonesByLocale).flatMap(([locale, zones]) => zones.map(zone => [zone, locale]));
+export function timeZoneLocale(timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone) return null;
+  return timeZoneEntries.find(([zone]) => zone.endsWith('/') ? timeZone.startsWith(zone) : timeZone === zone)?.[1] || null;
+}
 export function pluralIndex(locale, count) {
   return new Intl.PluralRules(resolveLocale(locale)).select(Number(count));
 }

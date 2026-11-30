@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeLocale, resolveLocale, translate, pluralIndex, formatDate, SUPPORTED_LOCALES } from '../public/i18n.js';
+import { normalizeLocale, resolveLocale, translate, pluralIndex, formatDate, timeZoneLocale, SUPPORTED_LOCALES } from '../public/i18n.js';
 import { catalogs } from '../public/i18n-catalog.js';
 test('canonical locale normalization and ordered system fallback', () => {
   assert.equal(SUPPORTED_LOCALES.length, 7);
@@ -9,6 +9,13 @@ test('canonical locale normalization and ordered system fallback', () => {
   assert.equal(resolveLocale('system',['xx','fr-CA','en']),'fr');
   assert.equal(resolveLocale('system',['xx']),'ru');
   assert.equal(normalizeLocale(null),null);
+});
+test('device time zone points at the language of its country', () => {
+  for (const [timeZone, locale] of [['Europe/Moscow','ru'],['Asia/Vladivostok','ru'],['Asia/Almaty','ru'],['Europe/Berlin','de'],['Europe/Paris','fr'],['Europe/Madrid','es'],
+    ['America/Mexico_City','es'],['America/Argentina/Cordoba','es'],['America/Sao_Paulo','pt-BR'],['Europe/Lisbon','pt-BR'],['Asia/Tokyo','ja'],['America/New_York','en'],
+    ['America/Indiana/Indianapolis','en'],['Europe/London','en'],['Australia/Sydney','en']]) assert.equal(timeZoneLocale(timeZone), locale, timeZone);
+  for (const timeZone of ['UTC','Europe/Kyiv','Asia/Shanghai','Nowhere/Land','',null,undefined]) assert.equal(timeZoneLocale(timeZone), null, String(timeZone));
+  assert.equal(resolveLocale('system',[timeZoneLocale('Europe/Berlin'),'en-US']),'de');
 });
 test('named tokens, CLDR plural categories and date display', () => {
   catalogs.en.__test = {one:'{count} task for {name}',other:'{count} tasks for {name}'};

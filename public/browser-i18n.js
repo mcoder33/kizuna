@@ -1,4 +1,4 @@
-import { SUPPORTED_LOCALES, normalizeLocale, resolveLocale, translate } from './i18n.js';
+import { SUPPORTED_LOCALES, normalizeLocale, resolveLocale, timeZoneLocale, translate } from './i18n.js';
 
 const browser = typeof window !== 'undefined';
 let requestedLocale = 'system';
@@ -7,6 +7,15 @@ let storedDetectedLocale = null;
 const bindings = new Map();
 let prunePending = false;
 const preferredLanguages = () => browser ? [...(navigator.languages || []), navigator.language].filter(Boolean) : [];
+const guestScope = () => browser && document.documentElement.dataset.localeScope === 'guest';
+// A guest's automatic language follows where the device is, then its browser
+// language. Accounts keep their own detection: they choose language in settings.
+function devicePreferences() {
+  if (!guestScope()) return preferredLanguages();
+  let location = null;
+  try { location = timeZoneLocale(new Intl.DateTimeFormat().resolvedOptions().timeZone); } catch {}
+  return [...(location ? [location] : []), ...preferredLanguages()];
+}
 // Read-only, curated UI/demo data resolves its strings when consumed, so
 // changing locale does not freeze module-level arrays in the first language.
 export function localizedBuiltins(value) {
@@ -61,7 +70,7 @@ export function applyStaticTranslations(root = browser ? document : null) {
   if (openGraph) openGraph.content = activeLocale.replace('-', '_');
 }
 
-export function setLocale(choice = 'system', { preferred = [...preferredLanguages(), ...(storedDetectedLocale ? [storedDetectedLocale] : [])], notify = true } = {}) {
+export function setLocale(choice = 'system', { preferred = [...devicePreferences(), ...(storedDetectedLocale ? [storedDetectedLocale] : [])], notify = true } = {}) {
   requestedLocale = choice === 'system' ? 'system' : normalizeLocale(choice) || 'system';
   const next = resolveLocale(requestedLocale, preferred);
   const changed = next !== activeLocale;
@@ -75,14 +84,14 @@ export function setLocale(choice = 'system', { preferred = [...preferredLanguage
 
 const guestLocaleKey = 'pagent.guest-locale';
 function guestChoice() {
-  if (!browser || document.documentElement.dataset.localeScope !== 'guest') return 'system';
+  if (!guestScope()) return 'system';
   try {
     const choice = sessionStorage.getItem(guestLocaleKey);
     return choice === 'system' ? 'system' : normalizeLocale(choice) || 'system';
   } catch { return 'system'; }
 }
 export function setGuestLocale(choice) {
-  if (!browser || document.documentElement.dataset.localeScope !== 'guest') return;
+  if (!guestScope()) return;
   const validated = choice === 'system' ? 'system' : normalizeLocale(choice) || 'system';
   try { sessionStorage.setItem(guestLocaleKey, validated); } catch {}
   setLocale(validated);
@@ -98,7 +107,7 @@ export function initLocale(settings = null) {
   const choice = settings ? settings.locale || 'system' : guestChoice();
   const detected = normalizeLocale(settings?.detectedLocale);
   storedDetectedLocale = detected;
-  setLocale(choice, { preferred: [...preferredLanguages(), ...(detected ? [detected] : [])] });
+  setLocale(choice, { preferred: [...devicePreferences(), ...(detected ? [detected] : [])] });
   return activeLocale;
 }
 // Native consumers refetch the authoritative settings only after the write

@@ -23,6 +23,23 @@ test('guest locale follows the browser and unsupported languages fall back', asy
   }
 });
 
+test('guest landing language follows the device location before the browser language', async ({ browser, baseURL }) => {
+  for (const [locale, timezoneId, expected] of [['en-US', 'Europe/Berlin', 'de'], ['en-US', 'Europe/Moscow', 'ru'], ['ru-RU', 'America/Sao_Paulo', 'pt-BR'], ['ja-JP', 'UTC', 'ja'], ['nl-NL', 'Europe/Amsterdam', 'ru']]) {
+    const context = await browser.newContext({ locale, timezoneId, baseURL });
+    const page = await context.newPage();
+    await page.goto('/');
+    await expect(page.locator('html'), `${locale} in ${timezoneId}`).toHaveAttribute('lang', expected);
+    await context.close();
+  }
+  const context = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Berlin', baseURL });
+  const page = await context.newPage();
+  await page.goto('/');
+  await page.locator('.language-select').first().selectOption('fr');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await context.close();
+});
+
 test('language choice persists and switching preserves capture and setting drafts', async ({ page }) => {
   await login(page);
   await page.goto('/');

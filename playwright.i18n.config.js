@@ -10,7 +10,7 @@ export default defineConfig({
   testMatch: 'i18n.spec.js',
   workers: 1,
   outputDir: join(directory, 'results'),
-  use: { baseURL: `http://127.0.0.1:${port}`, locale: 'ru-RU', viewport: { width: 1440, height: 900 } },
+  use: { baseURL: `http://127.0.0.1:${port}`, locale: 'ru-RU', timezoneId: 'UTC', viewport: { width: 1440, height: 900 } },
   webServer: [
     { command: `FAKE_OPENROUTER_PORT=${fixturePort} node tests/fixtures/openrouter-server.js`, url: `http://127.0.0.1:${fixturePort}/api/v1/models`, reuseExistingServer: false },
     {
