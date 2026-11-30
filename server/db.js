@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { makeProjections, gateClassification, shouldMaterializeProjections, actionClassification, doneOccurredAt, isContainer, splitActionsOf } from './classifier.js';
+import { makeProjections, gateClassification, shouldMaterializeProjections, actionClassification, doneOccurredAt, isContainer, hasSplitSteps, splitActionsOf } from './classifier.js';
 import { occursOn, nextOccurrence, normalizeSkip } from './repeat.js';
 import { occurrencesOf } from './occurrences.js';
 import { migrateNotifications } from './notifications.js';
@@ -1006,13 +1006,16 @@ export function unsplitCapture(db, captureId, { timeZone = 'Europe/Samara' } = {
     const row = db.prepare("SELECT c.id, i.classification_json FROM captures c JOIN interpretations i ON i.capture_id=c.id AND i.status='active' WHERE c.id=? AND c.deleted_at IS NULL").get(captureId);
     if (!row) return { notFound: true };
     const classification = JSON.parse(row.classification_json);
-    const children = db.prepare(`SELECT c.id FROM captures c WHERE c.parent_capture_id=? AND c.deleted_at IS NULL AND c.subtask=0
+    // Отделённые дела узнаются по событию разбиения, а не по признаку подзадачи:
+    // дела пачки — подзадачи родителя, но заведённые кнопкой «＋ Подзадача» не трогаются.
+    const children = db.prepare(`SELECT c.id FROM captures c WHERE c.parent_capture_id=? AND c.deleted_at IS NULL
       AND EXISTS (SELECT 1 FROM activity_events e WHERE e.type='capture_split' AND json_extract(e.payload_json,'$.captureId')=c.id)
       ORDER BY c.created_at, c.id`).all(captureId).map(child => child.id);
     for (const childId of children) deleteCapture(db, childId);
     let undoGroupId = null;
-    // Запись-дело с одним отделённым делом уже своё туду имеет: его не
-    // пересобираем, чтобы не терять отметки и историю. Пересобирается только контейнер.
+    // Запись-дело с одним отделённым делом своё туду сохраняет как есть, без
+    // пересборки, чтобы не терять отметки и историю. Пересобирается только пачка:
+    // без списка дел она перестаёт быть пачкой.
     if (isContainer(classification)) {
       const whole = { ...classification, proposedActions: [] };
       undoGroupId = replaceInterpretation(db, captureId, whole, 'manual', null, shouldMaterializeProjections(whole), null, { timeZone })?.undoGroupId || null;
@@ -1020,14 +1023,16 @@ export function unsplitCapture(db, captureId, { timeZone = 'Europe/Samara' } = {
     return { captureId, removed: children, undoGroupId };
   });
 }
-function splitOffActions(db, { parentId, classification, provider, model = null, userId = null, at, referenceAt = at, timeZone = 'Europe/Samara' }) {
+// subtask: дела пачки становятся подзадачами родителя-дела, отделённые от
+// отчёта или встречи — самостоятельными делами.
+function splitOffActions(db, { parentId, classification, provider, model = null, userId = null, at, referenceAt = at, timeZone = 'Europe/Samara', subtask = false }) {
   const actions = splitActionsOf(classification);
   const parts = [];
   for (const action of actions) {
     const childId = id(), interpretationId = id(), undoGroupId = id();
     const childClassification = actionClassification(action.title, classification, new Date(referenceAt), timeZone, { details: action.details, people: action.people });
-    db.prepare('INSERT INTO captures(id,raw,modality,occurred_at,created_at,privacy_scope,deleted_at,user_id,parent_capture_id) VALUES(?,?,?,?,?,?,NULL,?,?)')
-      .run(childId, action.title, 'text', at, at, 'private', userId, parentId);
+    db.prepare('INSERT INTO captures(id,raw,modality,occurred_at,created_at,privacy_scope,deleted_at,user_id,parent_capture_id,subtask) VALUES(?,?,?,?,?,?,NULL,?,?,?)')
+      .run(childId, action.title, 'text', at, at, 'private', userId, parentId, subtask ? 1 : 0);
     db.prepare('INSERT INTO interpretations VALUES(?,?,?,?,?,?,?,?,?,NULL)')
       .run(interpretationId, childId, 1, 'active', provider, model, JSON.stringify(childClassification), JSON.stringify(childClassification.confidence || {}), at);
     insertProjections(db, interpretationId, makeProjections(childId, childClassification, undoGroupId), at);
@@ -1077,12 +1082,15 @@ export function createLedger(db, { raw, occurredAt, classification, provider, mo
     db.prepare(INSERT_CAPTURE).run(captureId, raw, 'text', occurredAt || createdAt, createdAt, 'private', userId);
     settleOccurredAt(db, captureId, classification, timeZone);
     db.prepare('INSERT INTO interpretations VALUES(?,?,?,?,?,?,?,?,?,NULL)').run(interpretationId, captureId, 1, 'active', provider, model, JSON.stringify(classification), JSON.stringify(classification.confidence || {}), createdAt);
-    // Пачка дел: родитель остаётся контейнером с исходным текстом, а не туду.
-    const container = isContainer(classification);
-    if(createProjections && !container) { insertProjections(db, interpretationId, makeProjections(captureId, classification, undoGroupId), createdAt); closeIfCompleted(db, captureId, interpretationId, classification, createdAt); }
+    // Пачка дел: у сложного дела дела из записи — его подзадачи; иначе родитель —
+    // контейнер с исходным текстом без туду, а дела самостоятельны. Без своего
+    // туду родителю подзадачи прятать негде.
+    const steps = createProjections && hasSplitSteps(classification);
+    const own = createProjections && (steps || !isContainer(classification));
+    if(own) { insertProjections(db, interpretationId, makeProjections(captureId, classification, undoGroupId), createdAt); closeIfCompleted(db, captureId, interpretationId, classification, createdAt); }
     db.prepare('INSERT INTO activity_events VALUES(?,?,?,?)').run(id(), 'capture_created', JSON.stringify({ captureId, undoGroupId }), createdAt);
-    if (createProjections && !container) saveDetails(db, captureId, classification, createdAt);
-    parts = splitOffActions(db, { parentId: captureId, classification, provider, model, userId, at: createdAt, referenceAt:referenceAt || createdAt, timeZone });
+    if (own) saveDetails(db, captureId, classification, createdAt);
+    parts = splitOffActions(db, { parentId: captureId, classification, provider, model, userId, at: createdAt, referenceAt:referenceAt || createdAt, timeZone, subtask: steps });
   });
   write(); return { captureId, interpretationId, undoGroupId, parts };
 }
@@ -1154,7 +1162,8 @@ export function completeCaptureJob(db, claim, { classification, provider, model 
     const interpretationId = id(), undoGroupId = id();
     settleOccurredAt(db, claim.capture_id, classification, timeZone);
     db.prepare('INSERT INTO interpretations VALUES(?,?,?,?,?,?,?,?,?,NULL)').run(interpretationId, claim.capture_id, 1, 'active', provider, model, JSON.stringify(classification), JSON.stringify(classification.confidence || {}), completedAt);
-    if (shouldMaterializeProjections(classification) && !isContainer(classification)) {
+    const steps = shouldMaterializeProjections(classification) && hasSplitSteps(classification);
+    if (steps || (shouldMaterializeProjections(classification) && !isContainer(classification))) {
       insertProjections(db, interpretationId, makeProjections(claim.capture_id, classification, undoGroupId), completedAt);
       closeIfCompleted(db, claim.capture_id, interpretationId, classification, completedAt);
       saveDetails(db, claim.capture_id, classification, completedAt);
@@ -1165,7 +1174,7 @@ export function completeCaptureJob(db, claim, { classification, provider, model 
       WHERE id=? AND state='running' AND lease_owner=? AND lease_token=? AND lease_fence=?`).run(provider, model, provider === 'fallback' ? (fallbackReason || null) : null, completedAt, claim.id, claim.lease_owner, claim.lease_token, claim.lease_fence);
     insertJobEvent(db, claim.id, 'succeeded', completedAt);
     insertLedgerEvent(db, 'capture_classified', claim.capture_id, claim.id, completedAt);
-    const parts = splitOffActions(db, { parentId: claim.capture_id, classification, provider, model, userId: claim.user_id, at: completedAt, referenceAt:referenceAt || completedAt, timeZone });
+    const parts = splitOffActions(db, { parentId: claim.capture_id, classification, provider, model, userId: claim.user_id, at: completedAt, referenceAt:referenceAt || completedAt, timeZone, subtask: steps });
     return { interpretationId, undoGroupId, parts };
   });
 }
@@ -1254,8 +1263,9 @@ function repairMissingProjections(db) {
       let classification;
       try { classification = JSON.parse(interpretation.classification_json); }
       catch { continue; }
-      // Контейнер пачки дел туду не получает и после перезапуска: иначе пачка
-      // становилась контейнером только до следующей выкладки.
+      // Сложное дело своё туду получает при разборе. Остальные пачки — контейнеры
+      // без туду (как и сложные дела, записанные до подзадач): туду у них
+      // появилось бы рядом с теми же самостоятельными делами.
       if (!shouldMaterializeProjections(classification) || isContainer(classification)) continue;
       const existingTypes = new Set(db.prepare('SELECT projection_type FROM projections WHERE interpretation_id=?').all(interpretation.id).map(row => row.projection_type));
       const missing = makeProjections(interpretation.capture_id, classification, id()).filter(projection => !existingTypes.has(projection.projectionType));
@@ -1271,9 +1281,9 @@ export function replaceInterpretation(db, captureId, classification, provider, c
     const previousDoneOn = JSON.parse(previous.classification_json)?.entities?.doneOn;
     const nextDoneOn = classification?.entities?.doneOn;
     if (previousDoneOn?.date !== nextDoneOn?.date || (previousDoneOn?.time ?? null) !== (nextDoneOn?.time ?? null)) settleOccurredAt(db, captureId, classification, timeZone);
-    // Запись, из которой отделились дела, — контейнер с исходным текстом: туду
-    // из неё не пересобирается, что бы ни поправили.
-    if (createProjections && isContainer(classification)) createProjections = false;
+    // Контейнер пачки без туду туду не получает, что бы ни поправили: его дела
+    // самостоятельны. Сложное дело с подзадачами пересобирается как любое дело.
+    if (createProjections && isContainer(classification) && !db.prepare("SELECT 1 FROM projections WHERE interpretation_id=? AND projection_type IN ('task','meeting_event') LIMIT 1").get(previous.id)) createProjections = false;
     const interpretationId = id(), undoGroupId = id(), createdAt = now();
     db.prepare("UPDATE interpretations SET status='superseded' WHERE id=?").run(previous.id);
     // Закрытое дело остаётся закрытым, когда его поправили: перенос срока или

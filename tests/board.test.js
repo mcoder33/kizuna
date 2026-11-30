@@ -190,7 +190,7 @@ test('cards carry where they came from: field, telegram (also forwarded), notes;
   const fromNotes=await create('Нужно проверить заметки');
   const closed=await create('Сделал отчёт из телеграма');
   job(plain.id,null);job(chat.id,'telegram');job(forwarded.id,'telegram_forward');job(fromNotes.id,'notes');job(closed.id,'telegram');
-  // Пачка из пересланных сообщений: родитель — контейнер, дела отделились от него без своей задачи.
+  // Пачка из пересланных сообщений: родитель — дело, дела из записи — его подзадачи без своей задачи.
   const batch=(await api.post('/api/captures').send({raw:['Пересланное от Ани','1. Отправить смету по Hub','2. Согласовать макет с командой'].join('\n')}).expect(201)).body;
   assert.equal(batch.parts.length,2);
   job(batch.entry.id,'telegram_forward');
@@ -200,12 +200,13 @@ test('cards carry where they came from: field, telegram (also forwarded), notes;
   assert.equal(originOf('Нужно проверить телеграм'),'telegram');
   assert.equal(originOf('Нужно проверить пересланное'),'telegram');
   assert.equal(originOf('Нужно проверить заметки'),'notes');
-  for(const part of batch.parts)assert.equal(board.columns[0].cards.find(card=>card.captureId===part.id).origin,'telegram');
+  assert.equal(board.columns[0].cards.find(card=>card.captureId===batch.entry.id).origin,'telegram');
+  for(const part of batch.parts)assert.equal(board.columns[0].cards.some(card=>card.captureId===part.id),false,'подзадача не стоит на доске отдельной карточкой');
   // Закрытая карточка помнит источник и колонку, в которую вернётся.
   assert.equal(board.closed.length,1);
   assert.equal(board.closed[0].origin,'telegram');
   assert.equal(board.closed[0].columnId,board.columns[0].id);
-  // Карточка записи называет тот же источник, в том числе у отделённого дела.
+  // Карточка записи называет тот же источник, в том числе у подзадачи из пачки.
   assert.equal((await api.get(`/api/captures/${batch.parts[0].id}`).expect(200)).body.entry.origin,'telegram_forward');
 });
 

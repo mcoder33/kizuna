@@ -333,3 +333,7 @@ export const isContainer = classification => {
   if (!actions || classification?.primaryType === 'meeting_event') return false;
   return !(classification?.primaryType === 'task' && actions === 1);
 };
+// Сложное дело — пачка под заголовком-делом: родитель остаётся делом, а дела
+// из записи становятся его подзадачами. Пачка из заметки или отчёта — по-прежнему
+// контейнер без туду с самостоятельными делами.
+export const hasSplitSteps = classification => classification?.primaryType === 'task' && isContainer(classification);

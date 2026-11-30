@@ -135,21 +135,29 @@ test('пересказ записи делом не становится: дей
 });
 
 const BATCH = ['Привет!', '1. Отправить Ане смету по Хабу — до вечера', '2. Напомнить Лёше про доступы к репе'].join('\n');
-test('пачка дел: родитель не туду, а контейнер; у детей название, описание и исходный текст родителя', async () => {
+// Пачка — сложное дело с шагами: родитель становится делом, а дела из записи —
+// его подзадачами. В «Дне» стоит одно дело со счётчиком шагов, а не россыпь.
+test('пачка дел: родитель — дело, дела из записи — его подзадачи', async () => {
   const api = authed(app());
   const created = await api.post('/api/captures').send({ raw: BATCH }).expect(201);
+  const parentId = created.body.entry.id;
   assert.deepEqual(created.body.parts.map(part => part.title), ['Отправить Ане смету по Хабу', 'Напомнить Лёше про доступы к репе']);
-  assert.deepEqual(created.body.entry.projections, [], 'у родителя нет туду');
+  assert.equal(created.body.entry.projections.length, 1, 'у родителя своё туду');
+  assert.equal(created.body.entry.projections[0].type, 'task');
   const day = (await api.get('/api/day').expect(200)).body;
-  const titles = day.attention.concat(day.day, day.upcoming).map(entry => entry.interpretation.classification.summary);
-  assert.deepEqual([...new Set(titles)].sort(), ['Напомнить Лёше про доступы к репе', 'Отправить Ане смету по Хабу'], 'в дне только дети, без родителя');
-  const child = (await api.get('/api/entries?limit=20').expect(200)).body.entries.find(entry => entry.raw === 'Отправить Ане смету по Хабу');
-  const full = (await api.get(`/api/captures/${child.id}`).expect(200)).body.entry;
-  assert.equal(full.note.body, 'до вечера', 'описание ребёнка — заметкой');
-  assert.equal(full.parent.raw, BATCH, 'карточка ребёнка знает исходный текст родителя');
+  const ids = day.attention.concat(day.day, day.upcoming).map(entry => entry.id);
+  assert.deepEqual([...new Set(ids)], [parentId], 'в дне одно дело — родитель, шаги у него внутри');
+  const tree = (await api.get(`/api/captures/${parentId}/subtasks`).expect(200)).body;
+  assert.deepEqual(tree.children.sort(), created.body.parts.map(part => part.id).sort(), 'дела записи — подзадачи родителя');
+  assert.equal(tree.total, 2);
+  assert.equal(tree.done, 0);
+  const full = (await api.get(`/api/captures/${created.body.parts[0].id}`).expect(200)).body.entry;
+  assert.equal(full.subtask, true);
+  assert.equal(full.note.body, 'до вечера', 'описание подзадачи — заметкой');
+  assert.equal(full.parent.raw, BATCH, 'карточка подзадачи знает исходный текст родителя');
 });
 
-test('пачка дел из очереди: родитель без туду, дети готовы, задача отдаёт названия', async () => {
+test('пачка дел из очереди: родитель — дело с подзадачами, задача отдаёт названия', async () => {
   const application = app();
   const api = authed(application);
   application.captureJobWorker.start();
@@ -158,7 +166,9 @@ test('пачка дел из очереди: родитель без туду, �
     const job = await eventually(async () => { const body = (await api.get(queued.body.statusUrl).expect(200)).body; assert.equal(body.state, 'succeeded'); return body; });
     assert.deepEqual((job.parts || []).map(part => part.title), ['Отправить Ане смету по Хабу', 'Напомнить Лёше про доступы к репе']);
     const parent = (await api.get(`/api/captures/${queued.body.captureId}`).expect(200)).body.entry;
-    assert.deepEqual(parent.projections, []);
+    assert.equal(parent.projections.length, 1, 'у родителя своё туду');
+    const tree = (await api.get(`/api/captures/${queued.body.captureId}/subtasks`).expect(200)).body;
+    assert.equal(tree.total, 2, 'дела записи — подзадачи родителя');
   } finally { await application.captureJobWorker.stop(); }
 });
 
@@ -179,15 +189,15 @@ test('одно отделённое дело при заголовке-деле:
   assert.ok(ids.includes(created.body.parts[0].id), 'отделённое дело тоже в дне');
 });
 
-test('«Не делить» пачку: дети уходят, родитель становится одним делом с туду', async () => {
+test('«Не делить» пачку: подзадачи из записи уходят, родитель остаётся одним делом', async () => {
   const api = authed(app());
   const created = await api.post('/api/captures').send({ raw: BATCH }).expect(201);
-  assert.deepEqual(created.body.entry.projections, [], 'до отказа — контейнер');
   const result = (await api.post(`/api/captures/${created.body.entry.id}/unsplit`).expect(200)).body;
   assert.deepEqual(result.removed.sort(), created.body.parts.map(part => part.id).sort());
   assert.equal(result.entry.projections.length, 1, 'родитель — дело');
   assert.equal(result.entry.raw, BATCH, 'текст записи не тронут');
   assert.deepEqual(result.entry.parts, [], 'отделённых дел больше нет');
+  assert.equal((await api.get(`/api/captures/${created.body.entry.id}/subtasks`).expect(200)).body.total, 0, 'подзадач не осталось');
   const day = (await api.get('/api/day').expect(200)).body;
   const ids = day.attention.concat(day.day, day.upcoming).map(entry => entry.id);
   assert.deepEqual([...new Set(ids)], [created.body.entry.id], 'в дне одна запись — сама исходная');
@@ -217,7 +227,7 @@ test('«Не делить» не трогает подзадачи, а несу�
   await api.post('/api/captures/00000000-0000-0000-0000-000000000000/unsplit').expect(404);
 });
 
-test('контейнер пачки остаётся без туду и после перезапуска приложения', async () => {
+test('родитель пачки после перезапуска приложения — то же одно дело', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pagent-split-restart-'));
   const databasePath = path.join(directory, 'test.sqlite');
   const first = createApp({ aiService: fakeModelService(), databasePath });
@@ -225,5 +235,5 @@ test('контейнер пачки остаётся без туду и посл
   first.db?.close?.();
   const second = createApp({ aiService: fakeModelService(), databasePath });
   const parent = (await authed(second).get(`/api/captures/${created.body.entry.id}`).expect(200)).body.entry;
-  assert.deepEqual(parent.projections, [], 'восстановление проекций контейнер не превращает в туду');
+  assert.deepEqual(parent.projections.map(projection => projection.id), created.body.entry.projections.map(projection => projection.id), 'восстановление проекций не плодит второе туду');
 });

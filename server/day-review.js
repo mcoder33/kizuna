@@ -89,12 +89,13 @@ export function reviewDay(db, { userId, date, timeZone = 'Europe/Samara', now = 
     // A legacy deleted row without its deletion event cannot prove earlier visibility.
     if (row.deleted_at && row.deleted_at<cutoff && !readDeletion.get(captureId,cutoff)) return;
     const classification = parse(row.classification_json), schedule = classification.entities?.schedule || null;
-    if (isContainer(classification)) return;
     let projections = readProjections.all(row.interpretation_id,cutoff,cutoff);
     if(!projections.length)projections=readRetiredProjections.all(row.interpretation_id,cutoff,cutoff,cutoff);
     projections=projections.filter(projection=>['task','meeting_event'].includes(projection.projection_type));
     const materialized=db.prepare("SELECT 1 FROM projections WHERE interpretation_id=? AND projection_type IN ('task','meeting_event') LIMIT 1").get(row.interpretation_id);
     const legacyFact=classification.primaryType==='task' && classification.completed===true && !materialized;
+    // Контейнер пачки без своего туду — не дело; сложное дело с подзадачами — дело.
+    if (isContainer(classification) && !materialized) return;
     if (!projections.length && !legacyFact) return;
     const completion = projections.map(projection=>readCompletion.get(projection.id,cutoff));
     const closed = completion.length>0 && completion.every(event=>event?.event_type==='completed' && (event.occurred_at||event.created_at)<cutoff);
