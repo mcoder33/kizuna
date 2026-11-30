@@ -74,7 +74,7 @@ form.addEventListener("submit", async (event) => {
         ...(getDetectedLocale() ? { detectedLocale: getDetectedLocale() } : {}),
       });
       if (!ok) return show(error, payload.error?.message || t("Не получилось зарегистрироваться."));
-      return location.replace("/");
+      return location.replace(destination());
     }
 
     const { ok, status, payload } = await send("/api/auth/login", {
@@ -82,7 +82,7 @@ form.addEventListener("submit", async (event) => {
       password: password.value,
       code: code.value.trim() || undefined,
     });
-    if (ok) return location.replace("/");
+    if (ok) return location.replace(destination());
     if (payload.error?.code === "totp_required") {
       needsCode = true;
       paint();
@@ -128,12 +128,20 @@ themeButton.addEventListener("click", () => {
 });
 paintTheme();
 
+// После входа вернуться туда, откуда прислали: так ChatGPT получает
+// согласие на подключение. Принимаем только свою страницу согласия, чтобы
+// ссылка на вход не уводила человека на чужой сайт.
+function destination() {
+  const next = new URLSearchParams(location.search).get("next") || "";
+  return next.startsWith("/oauth/authorize?") ? next : "/";
+}
+
 // Уже вошли — незачем показывать форму; ни одной учётной записи нет — сразу
 // открываем регистрацию, потому что входить пока некому.
 (async () => {
   try {
     const state = await (await fetch("/api/auth/state")).json();
-    if (state.authenticated) return location.replace("/");
+    if (state.authenticated) return location.replace(destination());
     if (state.needsBootstrap) {
       mode = "register";
       $("#auth-bootstrap").hidden = false;
