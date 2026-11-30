@@ -12,7 +12,7 @@
 #             --delete его не сотрёт.
 set -euo pipefail
 
-SERVER="${KIZUNA_SERVER:-root@193.8.215.89}"
+SERVER="${KIZUNA_SERVER:-root@45.88.183.224}"
 REMOTE="${KIZUNA_PATH:-/opt/kizuna/app}"
 RELEASE_SHA="${KIZUNA_RELEASE_SHA:-}"
 

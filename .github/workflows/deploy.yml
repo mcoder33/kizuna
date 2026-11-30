@@ -76,8 +76,8 @@ jobs:
           printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           cat >> ~/.ssh/known_hosts <<'HOSTS'
-          193.8.215.89 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPs6iliVOxv+eE1haGiYlnu+BZ1jCImucjV8//Mmk5mq
-          193.8.215.89 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF51PCAIT/no2I2VhfxmbUYxQqEBtdJqxfqHWpvr9Sy6OA7HXExxZXNkkZfhNgBodGC2iQ4cZHa2pxaC/bxOVfQ=
+          45.88.183.224 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPs6iliVOxv+eE1haGiYlnu+BZ1jCImucjV8//Mmk5mq
+          45.88.183.224 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF51PCAIT/no2I2VhfxmbUYxQqEBtdJqxfqHWpvr9Sy6OA7HXExxZXNkkZfhNgBodGC2iQ4cZHa2pxaC/bxOVfQ=
           HOSTS
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -135,8 +135,8 @@ jobs:
           printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           cat >> ~/.ssh/known_hosts <<'HOSTS'
-          193.8.215.89 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPs6iliVOxv+eE1haGiYlnu+BZ1jCImucjV8//Mmk5mq
-          193.8.215.89 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF51PCAIT/no2I2VhfxmbUYxQqEBtdJqxfqHWpvr9Sy6OA7HXExxZXNkkZfhNgBodGC2iQ4cZHa2pxaC/bxOVfQ=
+          45.88.183.224 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPs6iliVOxv+eE1haGiYlnu+BZ1jCImucjV8//Mmk5mq
+          45.88.183.224 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF51PCAIT/no2I2VhfxmbUYxQqEBtdJqxfqHWpvr9Sy6OA7HXExxZXNkkZfhNgBodGC2iQ4cZHa2pxaC/bxOVfQ=
           HOSTS
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -145,7 +145,7 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
           RELEASE_DATE: ${{ needs.deploy.outputs.released_at }}
         run: |
-          ssh root@193.8.215.89 "bash -s -- '$RELEASE_SHA' '$RELEASE_DATE'" <<'REMOTE_ANNOUNCE'
+          ssh root@45.88.183.224 "bash -s -- '$RELEASE_SHA' '$RELEASE_DATE'" <<'REMOTE_ANNOUNCE'
           set -euo pipefail
           expected="$1"
           released_at="$2"
