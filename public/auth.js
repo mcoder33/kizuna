@@ -1,4 +1,4 @@
-import { t, getLocale, getRequestedLocale, getDetectedLocale } from "./browser-i18n.js";
+import { t, getLocale, getDetectedLocale } from "./browser-i18n.js";
 // Вход, регистрация и второй фактор. Одна форма на три состояния, потому что
 // это один разговор: «кто ты» — «докажи» — «тебя ещё не пустили».
 const $ = (selector) => document.querySelector(selector);
@@ -68,7 +68,9 @@ form.addEventListener("submit", async (event) => {
       const { ok, payload } = await send("/api/auth/register", {
         email: address,
         password: password.value,
-        locale: getRequestedLocale(),
+        // The new account keeps the language the guest saw, including the
+        // automatic one chosen by location: it must not switch after signup.
+        locale: getLocale(),
         ...(getDetectedLocale() ? { detectedLocale: getDetectedLocale() } : {}),
       });
       if (!ok) return show(error, payload.error?.message || t("Не получилось зарегистрироваться."));

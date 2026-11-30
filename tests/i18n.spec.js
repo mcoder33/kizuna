@@ -802,3 +802,19 @@ test('failed early header language write rolls back to authoritative shell while
     expect((await (await page.request.get('/api/settings')).json()).settings.locale).toBe('en');
   } finally { releaseSettings(); await context.close(); }
 });
+
+test('first registration saves the language the guest saw from the device location', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Berlin', baseURL });
+  const page = await context.newPage();
+  try {
+    await page.goto('/login?join');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+    await page.locator('#auth-email').fill('location-signup@kizuna.test');
+    await page.locator('#auth-password').fill(password);
+    await page.locator('#auth-password-repeat').fill(password);
+    const shell = page.waitForResponse(response => response.url() === baseURL + '/' && response.request().isNavigationRequest());
+    await page.locator('#auth-submit').click();
+    expect(await (await shell).text()).toMatch(/data-account-locale="de"/);
+    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).settings.locale).toBe('de');
+  } finally { await context.close(); }
+});
