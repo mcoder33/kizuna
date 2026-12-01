@@ -110,10 +110,11 @@
       <section class="hello-desktop" id="mac" aria-labelledby="hello-mac-title">
         <div class="hello-desktop-copy">
           <p class="hello-desktop-label" data-i18n="Теперь и в отдельном приложении">Теперь и в отдельном приложении</p>
-          <h2 id="hello-mac-title" data-i18n="Кизуна для Mac">Кизуна для Mac</h2>
+          <h2 id="hello-mac-title" data-i18n="Кизуна для Mac и Android">Кизуна для Mac и Android</h2>
           <p class="hello-desktop-description"><span data-i18n="Нажмите">Нажмите</span> <span class="hello-desktop-shortcut" aria-label="Command, Shift и пробел" data-i18n-attrs="{&quot;aria-label&quot;: &quot;Command, Shift и пробел&quot;}" data-i18n="⌘⇧Пробел">⌘⇧Пробел</span> <span data-i18n="в любом приложении — и запишите дело в маленьком окне. Та же учётная запись, все ваши дела на месте.">в любом приложении — и запишите дело в маленьком окне. Та же учётная запись, все ваши дела на месте.</span></p>
           <a class="hello-desktop-download" href="/public/mac-download.html"><span data-i18n="Скачать для Mac">Скачать для Mac</span> <span aria-hidden="true">↗</span></a>
           <p class="hello-desktop-requirements" data-i18n="macOS 13 и новее · Apple Silicon и Intel">macOS 13 и новее · Apple Silicon и Intel</p>
+          <p class="hello-desktop-description hello-desktop-description-next" data-i18n="На Android — значок на рабочем столе, ярлык «Записать» и пункт «Кизуна» в меню «Поделиться» любого приложения.">На Android — значок на рабочем столе, ярлык «Записать» и пункт «Кизуна» в меню «Поделиться» любого приложения.</p>
           <a class="hello-desktop-download" href="/public/android-download.html"><span data-i18n="Скачать для Android">Скачать для Android</span> <span aria-hidden="true">↗</span></a>
           <p class="hello-desktop-requirements" data-i18n="Android 8 и новее">Android 8 и новее</p>
         </div>
@@ -150,6 +151,16 @@
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
             <h3 data-i18n="С вашим календарём">С вашим календарём</h3>
             <p data-i18n="Встречи из Google Календаря стоят в том же дне, что и дела. Прошедшая встреча закрывается сама и уходит в «Сделано».">Встречи из Google Календаря стоят в том же дне, что и дела. Прошедшая встреча закрывается сама и уходит в «Сделано».</p>
+          </article>
+          <article class="hello-more-card">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="6" width="16" height="13" rx="3.5" /><path d="M12 3v3M9 12h.01M15 12h.01M9.5 15.5h5" /></svg>
+            <h3 data-i18n="С ИИ-агентами">С ИИ-агентами</h3>
+            <p data-i18n="Подключите ChatGPT, Claude или Cursor: агент запишет дело, покажет план дня и отметит сделанное. Доступ вы даёте и отключаете сами в настройках.">Подключите ChatGPT, Claude или Cursor: агент запишет дело, покажет план дня и отметит сделанное. Доступ вы даёте и отключаете сами в настройках.</p>
+          </article>
+          <article class="hello-more-card">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
+            <h3 data-i18n="«Поделиться» — в запись">«Поделиться» — в запись</h3>
+            <p data-i18n="На Android отправьте текст или ссылку из любого приложения в Кизуну — они встанут в поле записи, останется отправить.">На Android отправьте текст или ссылку из любого приложения в Кизуну — они встанут в поле записи, останется отправить.</p>
           </article>
         </div>
       </section>
@@ -205,6 +216,7 @@
           <details><summary><span data-i18n="Можно сразу начать пользоваться?">Можно сразу начать пользоваться?</span><span aria-hidden="true">+</span></summary><p data-i18n="Да. Создайте учётную запись и сразу начните пользоваться Кизуной.">Да. Создайте учётную запись и сразу начните пользоваться Кизуной.</p></details>
           <details><summary><span data-i18n="Кто видит мои записи?">Кто видит мои записи?</span><span aria-hidden="true">+</span></summary><p data-i18n="Личный журнал привязан к вашей учётной записи. Другие пользователи его не видят. Они видят только то, чем вы поделились: дело, отданное человеку, запись с проектом общего круга и запись, куда вы позвали человека через @.">Личный журнал привязан к вашей учётной записи. Другие пользователи его не видят. Они видят только то, чем вы поделились: дело, отданное человеку, запись с проектом общего круга и запись, куда вы позвали человека через @.</p></details>
           <details><summary><span data-i18n="Как Кизуна понимает, что я написал?">Как Кизуна понимает, что я написал?</span><span aria-hidden="true">+</span></summary><p data-i18n="Текст отправляется во внешний сервис языковой модели. Она находит в фразе детали: срок, время, участника встречи или человека, которому отдано дело. Разбор может ошибиться — его можно поправить.">Текст отправляется во внешний сервис языковой модели. Она находит в фразе детали: срок, время, участника встречи или человека, которому отдано дело. Разбор может ошибиться — его можно поправить.</p></details>
+          <details><summary><span data-i18n="Можно подключить ChatGPT или Claude?">Можно подключить ChatGPT или Claude?</span><span aria-hidden="true">+</span></summary><p data-i18n="Да, и любой другой агент с поддержкой MCP. В настройках, в разделе «ИИ-агенты (MCP)», есть адрес и готовые инструкции. Агент работает только с вашим ежедневником, а то, что он прочитал, попадает в сервис этого агента. Отключить его можно там же в один клик.">Да, и любой другой агент с поддержкой MCP. В настройках, в разделе «ИИ-агенты (MCP)», есть адрес и готовые инструкции. Агент работает только с вашим ежедневником, а то, что он прочитал, попадает в сервис этого агента. Отключить его можно там же в один клик.</p></details>
           <details><summary><span data-i18n="А если я захочу забрать записи?">А если я захочу забрать записи?</span><span aria-hidden="true">+</span></summary><p data-i18n="В настройках есть экспорт журнала файлом и очистка своих данных. Исходные фразы сохраняются вместе с историей изменений.">В настройках есть экспорт журнала файлом и очистка своих данных. Исходные фразы сохраняются вместе с историей изменений.</p></details>
         </div>
       </section>
@@ -215,7 +227,7 @@
       </section>
     </main>
 
-    <footer class="hello-footer"><a href="/" class="hello-footer-brand"><span data-i18n="Кизуна">Кизуна</span> <span>絆</span></a><p data-i18n="Чуть больше порядка. Чуть больше спокойствия.">Чуть больше порядка. Чуть больше спокойствия.</p><a class="hello-mac-link" href="/public/mac-download.html"><span data-i18n="Скачать для Mac">Скачать для Mac</span> <span aria-hidden="true">↓</span></a><a href="#main"><span data-i18n="Наверх">Наверх</span> <span aria-hidden="true">↑</span></a></footer>
+    <footer class="hello-footer"><a href="/" class="hello-footer-brand"><span data-i18n="Кизуна">Кизуна</span> <span>絆</span></a><p data-i18n="Чуть больше порядка. Чуть больше спокойствия.">Чуть больше порядка. Чуть больше спокойствия.</p><a class="hello-mac-link" href="/public/mac-download.html"><span data-i18n="Скачать для Mac">Скачать для Mac</span> <span aria-hidden="true">↓</span></a><a class="hello-mac-link" href="/public/android-download.html"><span data-i18n="Скачать для Android">Скачать для Android</span> <span aria-hidden="true">↓</span></a><a href="#main"><span data-i18n="Наверх">Наверх</span> <span aria-hidden="true">↑</span></a></footer>
     <script type="module" src="/public/hello.js"></script>
     <script type="module" src="/public/workshop.js"></script>
   </body>

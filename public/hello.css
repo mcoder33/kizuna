@@ -260,7 +260,7 @@
 
 .hello-more { padding: 64px 0 72px; border-top: 1px solid var(--hello-rule); scroll-margin-top: 24px; }
 .hello-body .hello-more h2 { margin-bottom: 28px; }
-.hello-more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.hello-more-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .hello-more-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 24px; border-radius: 12px; background: var(--hello-soft); }
 .hello-more-card svg { width: 28px; height: 28px; fill: none; stroke: var(--hello-accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .hello-more-card h3 { margin: 8px 0 0; font-size: 19px; font-weight: 600; letter-spacing: -0.3px; }
@@ -339,6 +339,7 @@
 .hello-body .hello-desktop-download { display: inline-flex; align-items: center; justify-content: space-between; gap: 28px; min-height: 44px; padding: 9px 16px; border: 1px solid var(--hello-rule); border-radius: 8px; background: var(--hello-surface); color: var(--hello-ink); font-size: 14px; font-weight: 550; }
 .hello-body .hello-desktop-download:hover { border-color: var(--hello-accent); color: var(--hello-accent); }
 .hello-desktop-requirements { margin: 10px 0 0; color: var(--hello-muted); font-size: 11px; line-height: 1.6; }
+.hello-body .hello-desktop-description.hello-desktop-description-next { margin: 26px 0 14px; }
 .hello-desktop-visual { min-width: 0; padding: 20px 0 0; }
 .hello-desktop-panel { display: flex; align-items: flex-start; gap: 15px; padding: 22px 24px 16px; background: var(--hello-surface); border: 1px solid var(--hello-rule); border-radius: 18px; box-shadow: 0 12px 30px rgb(25 30 24 / 8%), 0 2px 5px rgb(25 30 24 / 4%); }
 .hello-desktop-mark { flex: 0 0 24px; width: 24px; height: 24px; margin-top: 2px; color: var(--hello-muted); }
