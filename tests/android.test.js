@@ -59,3 +59,13 @@ test('ссылка из «Поделиться» не повторяется, а
   assert.equal(sharedText({ url: 'https://example.com/c' }), 'https://example.com/c');
   assert.equal(sharedText({ text: ['массив'] }), '');
 });
+
+// LauncherActivity из androidbrowserhelper при каждом запуске включает
+// ManageDataLauncherActivity. Без объявления в манифесте приложение падало
+// сразу при запуске (1.0.0 на Samsung Fold и Pixel Fold с Android 16).
+test('манифест объявляет экраны, без которых TWA падает при запуске', () => {
+  const manifest = fs.readFileSync(new URL('../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+  for (const activity of ['LauncherActivity', 'ManageDataLauncherActivity', 'FocusActivity', 'WebViewFallbackActivity'])
+    assert.match(manifest, new RegExp(`<activity[^>]+android:name="com\\.google\\.androidbrowserhelper\\.trusted\\.${activity}"`), activity);
+  assert.match(manifest, /android:manageSpaceActivity="com\.google\.androidbrowserhelper\.trusted\.ManageDataLauncherActivity"/);
+});
