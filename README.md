@@ -1,43 +1,58 @@
-# Кизуна
+# Kizuna
 
-Кизуна — ежедневник, в который можно писать так, как вы говорите.
+**English** · [Русский](README.ru.md)
 
-> Завтра в 11 созвон с Аней, а смету надо отправить сегодня.
+Kizuna is a daily planner you write to the way you talk.
 
-Кизуна разберёт эту фразу на два дела. Смета появится в списке на сегодня, а созвон с Аней — в плане на завтра в 11:00.
+> Call with Anya tomorrow at 11, and the estimate has to go out today.
 
-**[Попробовать Кизуну в браузере →](https://yourkizuna.com/)** · Можно начать сразу после регистрации.
+Kizuna splits that sentence into two tasks. The estimate lands on today's list, and the call with Anya goes into tomorrow's plan at 11:00.
 
-[![Экран «Сегодня» в осеннем оформлении Кизуны. Сверху поле для записи, под ним расписание и дела на день.](docs/design/workshop/today-day.jpg)](https://yourkizuna.com/)
+**[Try Kizuna in your browser →](https://yourkizuna.com/)** · You can start right after signing up. There are apps [for Mac](https://yourkizuna.com/public/mac-download.html) and [for Android](https://yourkizuna.com/public/android-download.html), and you can connect Kizuna to ChatGPT, Claude and other AI agents.
 
-## Что можно сделать в Кизуне
+[![Kizuna's “Today” screen in the autumn theme: a capture field on top, the schedule and tasks for the day below.](docs/design/workshop/today-day.jpg)](https://yourkizuna.com/)
 
-- **Спланировать день.** В «Сегодня» встречи стоят по часам, а у дел без точного времени есть отдельный список. Идею, к которой хочется вернуться позже, можно сохранить в «Заметках».
-- **Попросить о помощи.** Пригласите человека в общий круг и напишите «Ане — прислать смету до пятницы». Аня сможет ответить «Беру», а вы увидите просьбу у себя в «Я жду».
-- **Вспомнить, что успели.** Нажмите кружок рядом с готовым делом. В «Сделано» можно посмотреть, что вы закрыли сегодня и какие встречи прошли за неделю.
+## Agent-first setup
 
-## Когда мысль пришла на ходу
+You don't have to read the rest of this page to run your own Kizuna. Give the repository link to your AI coding agent (Claude Code, Codex, Cursor and so on) and say:
 
-**В Telegram** перешлите сообщение подключённому боту, чтобы превратить его в дело. Позже его можно найти прямо в чате. [Как работает поиск](docs/telegram-task-search.md)
+> Set up Kizuna for me from https://github.com/mcoder33/kizuna — follow AGENTS.md.
 
-**На Mac** нажмите ⌘⇧Пробел, пока Кизуна запущена. Откроется маленькое окно для записи, и дело появится в том же ежедневнике. [Скачать Кизуну для Mac](https://yourkizuna.com/public/mac-download.html)
+[AGENTS.md](AGENTS.md) is written for the agent. It explains how to run Kizuna locally or on a server, which settings exist, and which questions to ask you before changing anything: your domain, which language model to use, whether you want Telegram, Google Calendar or the Android app.
 
-## Кизуна в ChatGPT, Claude и других агентах
+## What you can do in Kizuna
 
-У Кизуны есть MCP-сервер по адресу `https://<ваш-адрес>/mcp`. Через него любой ИИ-агент может записать дело, посмотреть план дня, найти запись и отметить дело сделанным. Адрес, готовые настройки и список подключённых агентов есть в **Настройки → ИИ-агенты (MCP)**.
+- **Plan your day.** In “Today”, meetings sit at their hours and tasks without a fixed time have their own list. An idea you want to come back to can go to “Notes”.
+- **Ask for help.** Invite someone into a shared circle and write “Anya — send the estimate by Friday”. Anya can answer “Take”, and you'll see that you are waiting on her.
+- **Remember what you got done.** Tap the circle next to a finished task. “Done” shows what you closed today and which meetings happened this week.
+- **Hand it to an agent.** Tell ChatGPT or Claude “add a call tomorrow at 11 to Kizuna” or ask “what's on today?”. The agent works with the same planner.
 
-- **ChatGPT**: Settings → Apps → Advanced settings, включить Developer mode, затем Create. Вставить адрес MCP, вход — OAuth.
-- **Claude** (claude.ai, приложение): Settings → Connectors → Add custom connector, вставить адрес MCP.
-- **Claude Code**: `claude mcp add --transport http kizuna https://<ваш-адрес>/mcp`, затем `/mcp` и вход.
-- **Codex**: в `~/.codex/config.toml` добавить блок `[mcp_servers.kizuna]` со строкой `url = "https://<ваш-адрес>/mcp"`, затем `codex mcp login kizuna`.
-- **Cursor**: в `~/.cursor/mcp.json` добавить `{ "mcpServers": { "kizuna": { "url": "https://<ваш-адрес>/mcp" } } }`.
-- **Агент без OAuth или свой скрипт**: создать личный токен в настройках и передавать его в заголовке `Authorization: Bearer kz_…`.
+## When a thought comes on the go
 
-Агент входит по OAuth: Кизуна показывает страницу согласия, где видно, кто просит доступ и куда он уйдёт. Агент работает только с ежедневником того, кто его подключил: читает план дня, ищет, записывает и закрывает дела. Остальное API ему закрыто. Отключить агента можно в настройках, а «Выйти на всех устройствах» отключает всех агентов сразу.
+**In Telegram**, forward a message to the connected bot to turn it into a task. You can find it later right in the chat. [How search works](docs/telegram-task-search.md)
 
-## Запуск из исходников
+**On a Mac**, press ⌘⇧Space while Kizuna is running. A small capture window opens, and the task appears in the same planner. [Download Kizuna for Mac](https://yourkizuna.com/public/mac-download.html)
 
-Для запуска понадобится Node.js, например версии 22 или 24.
+**On Android**, tap “Share” → “Kizuna” in any app: the text or link lands in the capture field. A long press on the Kizuna icon opens the capture shortcut. The app shows the same website full-screen, so everything new on the site appears in the app right away. Android 8 or later. [Download Kizuna for Android](https://yourkizuna.com/public/android-download.html)
+
+## Kizuna in ChatGPT, Claude and other agents
+
+Kizuna has an MCP server at `https://yourkizuna.com/mcp` (on your own server, `https://<your-domain>/mcp`). Any AI agent can use it to add a task, read the day plan, search entries and mark tasks done. The address, ready-made setup and the list of connected agents are in **Settings → AI agents (MCP)**.
+
+- **ChatGPT**: Settings → Apps → Advanced settings, turn on Developer mode, then Create. Paste the MCP address and choose OAuth sign-in.
+- **Claude** (claude.ai, desktop app): Settings → Connectors → Add custom connector, paste the MCP address.
+- **Claude Code**: `claude mcp add --transport http kizuna https://yourkizuna.com/mcp`, then `/mcp` and sign in.
+- **Codex**: add a `[mcp_servers.kizuna]` block with `url = "https://yourkizuna.com/mcp"` to `~/.codex/config.toml`, then run `codex mcp login kizuna`.
+- **Cursor**: add `{ "mcpServers": { "kizuna": { "url": "https://yourkizuna.com/mcp" } } }` to `~/.cursor/mcp.json`.
+- **An agent without OAuth or your own script**: create a personal token in settings and send it as `Authorization: Bearer kz_…`.
+
+Agent tools: `add_entry` (capture), `get_day` (day plan), `search_entries` (search), `complete_task` (mark done).
+
+The agent signs in with OAuth: Kizuna shows a consent page that says who is asking for access and where it will go. The agent only works with the planner of the person who connected it: it reads the day plan, searches, adds and completes tasks. The rest of the API is closed to it. You can disconnect an agent in settings, and “Sign out on all devices” disconnects all agents at once.
+
+## Running from source
+
+You need Node.js 22 or 24.
 
 ```sh
 git clone https://github.com/mcoder33/kizuna.git
@@ -47,6 +62,22 @@ cp .env.example .env
 npm run dev
 ```
 
-Откройте `http://127.0.0.1:3000` и создайте локальную учётную запись. Базовый режим работает без API-ключа. Для разбора записей языковой моделью подключите провайдера. Данные хранятся в SQLite в `data/pagent.sqlite`.
+Open `http://127.0.0.1:3000` and create a local account. The basic mode works without an API key. To have a language model parse your entries, configure a provider. Data is stored in SQLite at `data/pagent.sqlite`.
 
-[Настройки сервера](.env.example) · [Сборка для macOS](desktop/macos/README.md) · [Документация проекта](docs/) · [Архив прототипов и решений](https://github.com/mcoder33/kizuna/blob/874c579bcf30410c40d8bf82aacb5d88549f46cf/README.md)
+### Tests
+
+```sh
+npm test                                           # unit tests, the same ones the deploy runs
+npm run test:e2e                                   # browser tests (Playwright)
+npx playwright test -c playwright.i18n.config.js   # translation tests: their own config with the UTC time zone
+```
+
+By default the browser tests use ports 3001 and 3099 and the database `/tmp/pagent-e2e.sqlite`. To keep parallel runs (for example from different worktrees) from wiping each other's database, set all three values:
+
+```sh
+E2E_PORT=3021 E2E_FAKE_PORT=3119 PAGENT_E2E_DB=/tmp/pagent-e2e-x.sqlite npx playwright test
+```
+
+[Server settings](.env.example) · [Guide for AI agents](AGENTS.md) · [macOS build](desktop/macos/README.md) · [Android build](android/README.md) · [Project docs](docs/) · [Archive of prototypes and decisions](https://github.com/mcoder33/kizuna/blob/874c579bcf30410c40d8bf82aacb5d88549f46cf/README.md)
+
+The interface, code comments and commit messages are mostly in Russian; the app itself is available in seven languages.
