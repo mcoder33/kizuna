@@ -11,7 +11,7 @@ import { occurrencesOf } from './occurrences.js';
 import { migrateNotifications } from './notifications.js';
 import { migrateNotesTree } from './notes-schema.js';
 import { migrateAdministration } from './admin-schema.js';
-import { migrateOAuth } from './oauth-schema.js';
+import { migrateAgentConnections } from './agent-schema.js';
 import { registerDaySummaryHistoryClock, migrateDaySummaryHistory, exportDaySummaryHistory, resetDaySummaryHistory, daySummaryHistoryRowCount } from './day-summary-history.js';
 import { initializeTaskSearchSchema, exportEntrySearchTraces, resetEntrySearchTraces } from './task-search.js';
 import { jobTrace, traceContext, reportDatabaseEvent } from './observability.js';
@@ -28,7 +28,7 @@ export function openDatabase(filename) {
   migrateNotifications(db);
   migrateNotesTree(db);
   migrateAdministration(db);
-  migrateOAuth(db);
+  migrateAgentConnections(db);
   initializeTaskSearchSchema(db);
   const linkColumns = new Set(db.prepare('PRAGMA table_info(calendar_links)').all().map(column => column.name));
   if (!linkColumns.has('export_time_zone')) db.exec('ALTER TABLE calendar_links ADD COLUMN export_time_zone TEXT');
@@ -1736,10 +1736,11 @@ export function findSessionUser(db, tokenHash, at = now()) {
 }
 export function touchSession(db, tokenHash, at = now()) { db.prepare('UPDATE user_sessions SET last_seen_at=? WHERE id=?').run(at, tokenHash); }
 export function deleteSession(db, tokenHash) { return db.prepare('DELETE FROM user_sessions WHERE id=?').run(tokenHash).changes; }
-// «Выйти везде» выключает и подключённые приложения вроде ChatGPT: иначе их
-// токены пережили бы смену пароля и блокировку.
+// «Выйти везде» отключает и агентов (ChatGPT, Claude, личные токены): иначе
+// их доступ пережил бы смену пароля и блокировку. Токены OAuth гаснут вместе
+// с подключением (agent-connections.js проверяет его в каждом запросе).
 export function deleteUserSessions(db, userId) {
-  db.prepare('UPDATE oauth_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(now(), userId);
+  db.prepare('UPDATE agent_connections SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(now(), userId);
   return db.prepare('DELETE FROM user_sessions WHERE user_id=?').run(userId).changes;
 }
 export function purgeExpiredSessions(db, at = now()) { return db.prepare('DELETE FROM user_sessions WHERE expires_at <= ?').run(at).changes; }

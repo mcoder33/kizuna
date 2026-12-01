@@ -1,7 +1,8 @@
-// Кизуна внутри ChatGPT: ChatGPT подключается по OAuth 2.1 (регистрация
-// клиента, согласие человека, код с PKCE) и работает с ежедневником через
-// инструменты MCP на /mcp. Токен открывает только свои маршруты и гаснет при
-// «Выйти на всех устройствах».
+// MCP Кизуны для любого агента: ChatGPT, Claude, Cursor, Codex. Агент входит
+// по OAuth 2.1 (регистрация клиента, согласие человека, код с PKCE) или личным
+// токеном из настроек и работает с ежедневником через инструменты на /mcp.
+// Токен открывает только свои маршруты; подключение видно в настройках,
+// отключается там же и гаснет при «Выйти на всех устройствах».
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -13,12 +14,12 @@ import { createApp } from '../server/index.js';
 import { authed } from './helpers/auth.js';
 import { fakeModelService } from './helpers/fake-model.js';
 
-for (const name of ['PAGENT_TELEGRAM_BOT_TOKEN', 'PAGENT_TELEGRAM_API_BASE', 'PAGENT_PUBLIC_URL', 'PAGENT_OAUTH_REDIRECT_ORIGINS']) delete process.env[name];
+for (const name of ['PAGENT_TELEGRAM_BOT_TOKEN', 'PAGENT_TELEGRAM_API_BASE', 'PAGENT_PUBLIC_URL']) delete process.env[name];
 const BASE = 'https://kizuna.test';
 const REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
 
 function fixture(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pagent-chatgpt-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pagent-mcp-'));
   const app = createApp({ databasePath: path.join(directory, 'test.sqlite'), aiService: fakeModelService(), securityOptions: { publicUrl: BASE } });
   t.after(async () => { await app.notificationsDelivered?.(); app.accounts.stop(); await app.telegram?.stop?.(); app.database.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   return { app, person: authed(app, { email: 'person@kizuna.test', role: 'user' }) };
@@ -26,8 +27,8 @@ function fixture(t) {
 
 const pkce = () => { const verifier = crypto.randomBytes(32).toString('base64url'); return { verifier, challenge: crypto.createHash('sha256').update(verifier).digest('base64url') }; };
 
-function register(app, redirectUris = [REDIRECT]) {
-  return request(app).post('/oauth/register').send({ client_name: 'ChatGPT', redirect_uris: redirectUris, token_endpoint_auth_method: 'none' });
+function register(app, redirectUris = [REDIRECT], clientName = 'ChatGPT') {
+  return request(app).post('/oauth/register').send({ client_name: clientName, redirect_uris: redirectUris, token_endpoint_auth_method: 'none' });
 }
 
 function authorizeQuery(clientId, challenge, extra = {}) {
@@ -35,12 +36,14 @@ function authorizeQuery(clientId, challenge, extra = {}) {
 }
 
 // Полный путь подключения от лица человека; возвращает пару токенов.
-async function connect(app, person) {
-  const clientId = (await register(app).expect(201)).body.client_id;
+async function connect(app, person, clientId) {
+  clientId ??= (await register(app).expect(201)).body.client_id;
   const { verifier, challenge } = pkce();
   const query = authorizeQuery(clientId, challenge);
   const consent = await person.get(`/oauth/authorize?${query}`).expect(200);
-  assert.match(consent.text, /Разрешить/);
+  assert.match(consent.text, /«ChatGPT»/);
+  assert.match(consent.text, /сайту <b>chatgpt\.com<\/b>/);
+  assert.match(consent.text, /только если подключение начали вы сами/);
   const approved = await person.post('/oauth/authorize').set('Origin', BASE).type('form').send(`${query}&decision=allow`).expect(302);
   const back = new URL(approved.headers.location);
   assert.equal(back.origin + back.pathname, REDIRECT);
@@ -54,7 +57,7 @@ let rpcId = 0;
 const rpc = (app, token, method, params) => request(app).post('/mcp').set('Authorization', `Bearer ${token}`).send({ jsonrpc: '2.0', id: ++rpcId, method, ...(params ? { params } : {}) });
 const call = async (app, token, name, args) => (await rpc(app, token, 'tools/call', { name, arguments: args }).expect(200)).body.result;
 
-test('ChatGPT находит, где войти: метаданные ресурса и сервера авторизации', async t => {
+test('агент находит, где войти: метаданные ресурса и сервера авторизации', async t => {
   const { app } = fixture(t);
   const resource = (await request(app).get('/.well-known/oauth-protected-resource').expect(200)).body;
   assert.equal(resource.resource, `${BASE}/mcp`);
@@ -67,11 +70,22 @@ test('ChatGPT находит, где войти: метаданные ресур
   assert.equal(denied.headers['www-authenticate'], `Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource", scope="journal"`);
 });
 
-test('регистрация пускает только адреса возврата ChatGPT', async t => {
+test('подключиться может любой агент: веб, программа на компьютере, приложение', async t => {
   const { app } = fixture(t);
-  assert.equal((await register(app, ['https://evil.example/callback']).expect(400)).body.error, 'invalid_redirect_uri');
-  assert.equal((await register(app, ['http://chatgpt.com/connector_platform_oauth_redirect']).expect(400)).body.error, 'invalid_redirect_uri');
-  await register(app, ['https://chatgpt.com/connector/oauth/abc123']).expect(201);
+  for (const uri of ['https://claude.ai/api/mcp/auth_callback', 'http://localhost:33418/callback', 'http://127.0.0.1:6274/oauth/callback', 'cursor://anysphere.cursor-mcp/oauth/callback'])
+    await register(app, [uri]).expect(201);
+  for (const uri of ['http://evil.example/callback', 'javascript:alert(1)', 'data:text/html,x', 'https://claude.ai/cb#frag', 'not a url'])
+    assert.equal((await register(app, [uri]).expect(400)).body.error, 'invalid_redirect_uri', uri);
+});
+
+test('согласие говорит, куда уйдёт доступ программы на компьютере', async t => {
+  const { app, person } = fixture(t);
+  const local = 'http://127.0.0.1:33418/callback';
+  const clientId = (await register(app, [local], 'Claude Code').expect(201)).body.client_id;
+  const consent = await person.get(`/oauth/authorize?${authorizeQuery(clientId, pkce().challenge, { redirect_uri: local })}`).expect(200);
+  assert.match(consent.text, /«Claude Code»/);
+  assert.match(consent.text, /программе на этом компьютере \(<b>127\.0\.0\.1:33418<\/b>\)/);
+  await person.get(`/oauth/authorize?${authorizeQuery(clientId, pkce().challenge, { redirect_uri: 'http://127.0.0.1:9999/callback' })}`).expect(400);
 });
 
 test('гостя согласие отправляет на вход и возвращает обратно', async t => {
@@ -102,7 +116,7 @@ test('код одноразовый и требует верный PKCE', async 
   assert.equal((await exchange(verifier).expect(400)).body.error, 'invalid_grant', 'после неудачной попытки код сгорел');
 });
 
-test('ChatGPT записывает дело, видит его в дне, находит и закрывает', async t => {
+test('агент записывает дело, видит его в дне, находит и закрывает', async t => {
   const { app, person } = fixture(t);
   const { access_token: token } = await connect(app, person);
 
@@ -140,7 +154,7 @@ test('ошибка инструмента приходит модели текс
   assert.equal((await rpc(app, token, 'tools/call', { name: 'drop_database', arguments: {} }).expect(200)).body.error.code, -32602);
 });
 
-test('токен ChatGPT не открывает остальное API и чужие записи', async t => {
+test('токен агента не открывает остальное API и чужие записи', async t => {
   const { app, person } = fixture(t);
   const { access_token: token } = await connect(app, person);
   await request(app).get('/api/entries').set('Authorization', `Bearer ${token}`).expect(401);
@@ -162,10 +176,64 @@ test('токен обновления меняется, а повтор стар
   await refresh(second.refresh_token).expect(400);
 });
 
-test('«Выйти на всех устройствах» отключает и ChatGPT', async t => {
+test('«Выйти на всех устройствах» отключает и агентов OAuth', async t => {
   const { app, person } = fixture(t);
   const { access_token: token, refresh_token: refreshToken, clientId } = await connect(app, person);
   await person.post('/api/auth/logout-everywhere').set('Origin', BASE).expect(200);
   await rpc(app, token, 'tools/list').expect(401);
   await request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken }).expect(400);
+});
+
+test('подключение видно в настройках и отключается там же', async t => {
+  const { app, person } = fixture(t);
+  const { access_token: token, refresh_token: refreshToken, clientId } = await connect(app, person);
+  await rpc(app, token, 'tools/list').expect(200);
+  const [connection] = (await person.get('/api/agents').expect(200)).body.connections;
+  assert.equal(connection.name, 'ChatGPT');
+  assert.equal(connection.kind, 'oauth');
+  assert.ok(connection.lastUsedAt, 'видно, когда агент заходил');
+  await person.delete(`/api/agents/${connection.id}`).set('Origin', BASE).expect(200);
+  await rpc(app, token, 'tools/list').expect(401);
+  await request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', client_id: clientId, refresh_token: refreshToken }).expect(400);
+  assert.deepEqual((await person.get('/api/agents').expect(200)).body.connections, []);
+});
+
+test('личный токен из настроек работает в любом агенте без OAuth', async t => {
+  const { app, person } = fixture(t);
+  const created = (await person.post('/api/agents/tokens').set('Origin', BASE).send({ name: 'Скрипт на ноутбуке' }).expect(201)).body;
+  assert.match(created.token, /^kz_/);
+  assert.equal(created.connection.name, 'Скрипт на ноутбуке');
+  const added = await call(app, created.token, 'add_entry', { text: 'Позвонить маме завтра' });
+  assert.ok(!added.isError, added.content?.[0]?.text);
+  const [connection] = (await person.get('/api/agents').expect(200)).body.connections;
+  assert.equal(connection.kind, 'token');
+  assert.ok(!('token' in connection), 'токен показывают один раз, в списке его нет');
+
+  // Токен агента не управляет агентами: ни выпустить себе новый, ни отключить соседа.
+  await request(app).get('/api/agents').set('Authorization', `Bearer ${created.token}`).expect(401);
+  await request(app).post('/api/agents/tokens').set('Authorization', `Bearer ${created.token}`).send({}).expect(401);
+
+  const stranger = authed(app, { email: 'stranger@kizuna.test', role: 'user' });
+  await stranger.delete(`/api/agents/${connection.id}`).set('Origin', BASE).expect(404);
+  await rpc(app, created.token, 'tools/list').expect(200);
+
+  await person.delete(`/api/agents/${connection.id}`).set('Origin', BASE).expect(200);
+  await rpc(app, created.token, 'tools/list').expect(401);
+});
+
+test('«Выйти на всех устройствах» гасит и личные токены', async t => {
+  const { app, person } = fixture(t);
+  const { token } = (await person.post('/api/agents/tokens').set('Origin', BASE).send({}).expect(201)).body;
+  await rpc(app, token, 'tools/list').expect(200);
+  await person.post('/api/auth/logout-everywhere').set('Origin', BASE).expect(200);
+  await rpc(app, token, 'tools/list').expect(401);
+});
+
+test('повторное подключение того же агента заменяет прежнее', async t => {
+  const { app, person } = fixture(t);
+  const first = await connect(app, person);
+  const second = await connect(app, person, first.clientId);
+  assert.equal((await person.get('/api/agents').expect(200)).body.connections.length, 1);
+  await rpc(app, first.access_token, 'tools/list').expect(401);
+  await rpc(app, second.access_token, 'tools/list').expect(200);
 });

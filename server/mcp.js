@@ -1,8 +1,11 @@
-// Кизуна внутри ChatGPT: MCP-сервер на /mcp (Streamable HTTP без сессий,
-// ответы — обычный JSON). Инструменты не повторяют логику журнала: каждый
-// вызывает тот же маршрут /api, что и браузер, с токеном ChatGPT вместо куки.
-// Поэтому лимиты расходов, уведомления и права на чужие записи работают так же,
-// как в приложении, а токен открывает в /api только эти маршруты (oauth.js).
+// MCP-сервер Кизуны на /mcp для любого агента: ChatGPT, Claude, Cursor,
+// Codex и т. д. (Streamable HTTP без сессий, ответы — обычный JSON). Агент
+// входит токеном OAuth или личным токеном (agent-connections.js).
+// Инструменты не повторяют логику журнала: каждый вызывает тот же маршрут
+// /api, что и браузер, с токеном агента вместо куки. Поэтому лимиты расходов,
+// уведомления и права на чужие записи работают так же, как в приложении.
+import { bearerToken } from './agent-connections.js';
+
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'kizuna', title: 'Кизуна', version: '1.0.0' };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -62,7 +65,7 @@ function lines(title, entries) {
   return `${title}:\n${entries.map(entry => `- ${entry.done ? '[x]' : '[ ]'} ${entry.time ? `${entry.time} ` : ''}${entry.title} (id: ${entry.id})`).join('\n')}`;
 }
 
-export function createChatGptMcp({ oauth: auth, audit = () => {} }) {
+export function createMcp({ oauth, connections, audit = () => {} }) {
   // Тот же сервер по петле: инструмент — это обычный запрос к /api.
   function apiClient(req, token) {
     const host = req.socket.localAddress?.includes(':') ? `[${req.socket.localAddress}]` : req.socket.localAddress || '127.0.0.1';
@@ -117,11 +120,11 @@ export function createChatGptMcp({ oauth: auth, audit = () => {} }) {
     if (!tool) return { error: { code: -32602, message: `Неизвестный инструмент: ${params?.name}` } };
     try {
       const output = await tool(params.arguments || {}, apiClient(req, token));
-      audit({ event: 'chatgpt_tool', tool: params.name, result: 'succeeded' });
+      audit({ event: 'mcp_tool', tool: params.name, result: 'succeeded' });
       return { result: { content: [{ type: 'text', text: output.text }], structuredContent: output.structured } };
     } catch (error) {
       if (!(error instanceof ToolError)) throw error;
-      audit({ event: 'chatgpt_tool', tool: params.name, result: 'rejected' });
+      audit({ event: 'mcp_tool', tool: params.name, result: 'rejected' });
       return { result: { content: [{ type: 'text', text: error.message }], isError: true } };
     }
   }
@@ -139,13 +142,13 @@ export function createChatGptMcp({ oauth: auth, audit = () => {} }) {
   }
 
   function register(app) {
-    const unauthorized = (req, res) => res.status(401).set('WWW-Authenticate', auth.challenge(req)).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Нужно подключить Кизуну.' } });
+    const unauthorized = (req, res) => res.status(401).set('WWW-Authenticate', oauth.challenge(req)).json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Нужно подключить Кизуну.' } });
     app.get('/mcp', (req, res) => res.status(405).set('Allow', 'POST').end());
     app.delete('/mcp', (req, res) => res.status(405).set('Allow', 'POST').end());
     app.post('/mcp', async (req, res, next) => {
       try {
-        const token = auth.bearerToken(req);
-        if (!auth.userForAccessToken(token)) return unauthorized(req, res);
+        const token = bearerToken(req);
+        if (!connections.authenticate(token)) return unauthorized(req, res);
         const message = req.body;
         if (Array.isArray(message) || message?.jsonrpc !== '2.0' || typeof message.method !== 'string')
           return res.status(400).json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Некорректный запрос JSON-RPC.' } });

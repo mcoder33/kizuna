@@ -16,7 +16,8 @@ import { openDatabase, createLedger, splitPartsOf, deleteCapture, restoreCapture
 import { createAiService } from './ai.js';
 import { feedbackAgentAuth } from './feedback-agent-auth.js';
 import { createOAuth } from './oauth.js';
-import { createChatGptMcp } from './chatgpt-mcp.js';
+import { createMcp } from './mcp.js';
+import { createAgentConnections } from './agent-connections.js';
 import { memoryPrompt, listFacts, rememberFact, forgetFact, MEMORY_TEXT_LIMIT, MEMORY_SUBJECT_LIMIT } from './memory.js';
 import { journalOverview, listJournal } from './journal.js';
 import { CaptureJobWorker } from './capture-job-worker.js';
@@ -197,7 +198,7 @@ function noteUsage(db, result, kind, userId = null) {
 // Уточнение из карточки. Правила — в server/corrections.js.
 function applyCorrection(db,req,res,next,notify=()=>{},timeZone='Europe/Samara'){try{const body=req.body||{},patch=body.patch||body,providedKey=req.get('Idempotency-Key');if(providedKey!==undefined&&!validIdempotencyKey(providedKey))return res.status(400).json({error:{code:'invalid_idempotency_key',message:'Некорректный ключ идемпотентности.'}});const result=correctCapture(db,{captureId:req.params.id,userId:req.user?.id??null,patch,operationKey:providedKey||null,timeZone});if(result.error)return res.status(result.error.status).json({error:{code:result.error.code,message:result.error.message}});notify();res.json({entry:result.entry,undoGroupId:result.undoGroupId,review:result.review,replayed:result.replayed});}catch(error){next(error);}}
 async function snapshotProvider(ai, requested) { if (requested) return requested; const status = await ai.status(); return providerIds.has(status?.selectedProvider) ? status.selectedProvider : providerIds.has(status?.defaultProvider) ? status.defaultProvider : 'fallback'; }
-export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.join(__dirname, '..', 'data', 'pagent.sqlite'), feedbackAgentTokenHash = process.env.PAGENT_FEEDBACK_AGENT_TOKEN_SHA256 || '', feedbackAgentEmail = process.env.PAGENT_FEEDBACK_AGENT_EMAIL || '', oauthRedirectOrigins = (process.env.PAGENT_OAUTH_REDIRECT_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean), aiService, timeZone = process.env.PAGENT_TIMEZONE || 'Europe/Samara', now = () => new Date(), workerOptions, audit = () => {}, secureCookies, securityOptions = {}, authAdmissionOptions = {}, aiAdmissionOptions = {}, calendarService = null, calendarFetch = globalThis.fetch, calendarWorkerOptions = {}, calendarKey = null, pushTransport = null, reminderWorkerOptions = {}, telegramFetch = globalThis.fetch, telegramOptions = {} } = {}) {
+export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.join(__dirname, '..', 'data', 'pagent.sqlite'), feedbackAgentTokenHash = process.env.PAGENT_FEEDBACK_AGENT_TOKEN_SHA256 || '', feedbackAgentEmail = process.env.PAGENT_FEEDBACK_AGENT_EMAIL || '', aiService, timeZone = process.env.PAGENT_TIMEZONE || 'Europe/Samara', now = () => new Date(), workerOptions, audit = () => {}, secureCookies, securityOptions = {}, authAdmissionOptions = {}, aiAdmissionOptions = {}, calendarService = null, calendarFetch = globalThis.fetch, calendarWorkerOptions = {}, calendarKey = null, pushTransport = null, reminderWorkerOptions = {}, telegramFetch = globalThis.fetch, telegramOptions = {} } = {}) {
   audit = contextualAudit(audit);
   const security = createHttpSecurity({ ...securityOptions, ...(secureCookies === undefined ? {} : { secureCookies }) });
   const db = openDatabase(databasePath);
@@ -438,9 +439,10 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   app.use(accounts.attachUser);
   // Агент пожеланий входит токеном, а не кукой — и только в пожелания.
   app.use(feedbackAgentAuth({ db, tokenHash: feedbackAgentTokenHash, email: feedbackAgentEmail, audit }));
-  // ChatGPT входит своим OAuth-токеном — и только в маршруты своих инструментов.
-  const oauth = createOAuth({ db, now, baseUrl: security.baseUrl, redirectOrigins: oauthRedirectOrigins, audit });
-  app.use(oauth.apiBearer);
+  // Агенты MCP входят своим токеном — и только в маршруты своих инструментов.
+  const agentConnections = createAgentConnections({ db, now, audit });
+  const oauth = createOAuth({ db, now, baseUrl: security.baseUrl, connections: agentConnections, audit });
+  app.use(agentConnections.apiBearer);
   app.use(attachActor);
   app.get('/healthz', (req,res) => {
     try { db.prepare('SELECT 1').get(); res.json({status:'ok'}); }
@@ -448,10 +450,11 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   });
   accounts.registerRoutes(app);
   oauth.register(app);
-  createChatGptMcp({ oauth, audit }).register(app);
+  createMcp({ oauth, connections: agentConnections, audit }).register(app);
   // Отсюда и ниже — только для вошедших. Граница одна и видна глазом: любой
   // маршрут, добавленный после этой строки, закрыт по умолчанию.
   app.use('/api', accounts.requireAuth);
+  agentConnections.registerRoutes(app);
   const clientEvents = mountClientEvents(app, { audit });
   app.stopTelemetry = clientEvents.stop;
   // Чужой идентификатор в адресе не должен открывать чужую запись: владельца

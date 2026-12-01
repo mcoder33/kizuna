@@ -875,6 +875,27 @@
 
 
 
+          <!-- Агенты MCP: ChatGPT, Claude, Cursor, Codex и свои скрипты работают
+               с журналом через /mcp. Здесь адрес, подсказки по подключению,
+               список подключённых агентов и личные токены (agents.js). -->
+          <fieldset class="settings-group agents-settings" id="agents-settings">
+            <legend data-i18n="ИИ-агенты (MCP)">ИИ-агенты (MCP)</legend>
+            <p class="setting-hint" data-i18n="ChatGPT, Claude, Cursor, Codex и другие агенты могут записывать дела в Кизуну, смотреть план дня и отмечать сделанное. Дайте агенту адрес MCP — он сам откроет страницу входа.">ChatGPT, Claude, Cursor, Codex и другие агенты могут записывать дела в Кизуну, смотреть план дня и отмечать сделанное. Дайте агенту адрес MCP — он сам откроет страницу входа.</p>
+            <div class="agents-copy-row"><code id="agents-mcp-url"></code><button id="agents-copy-url" class="secondary" type="button" data-i18n="Скопировать">Скопировать</button></div>
+            <div id="agents-list" class="agents-list"></div>
+            <div class="agents-new-token" id="agents-new-token" hidden>
+              <p class="setting-hint" data-i18n="Скопируйте токен сейчас: второй раз его не показать.">Скопируйте токен сейчас: второй раз его не показать.</p>
+              <div class="agents-copy-row"><code id="agents-token"></code><button id="agents-copy-token" class="secondary" type="button" data-i18n="Скопировать">Скопировать</button></div>
+            </div>
+            <div class="setting-actions">
+              <button id="agents-create-token" class="secondary" type="button" data-i18n="Создать токен">Создать токен</button>
+            </div>
+            <details class="agents-howto">
+              <summary data-i18n="Как подключить агента">Как подключить агента</summary>
+              <div id="agents-howto"></div>
+            </details>
+          </fieldset>
+
           <fieldset class="settings-group">
             <legend data-i18n="Память помощника">Память помощника</legend>
             <p class="setting-hint" data-i18n="Что Кизуна уже знает про вас: поправленный разбор и сказанное
