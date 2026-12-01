@@ -18,6 +18,7 @@ import { feedbackAgentAuth } from './feedback-agent-auth.js';
 import { createOAuth } from './oauth.js';
 import { createMcp } from './mcp.js';
 import { createAgentConnections } from './agent-connections.js';
+import { assetLinks, parseFingerprints, sharedText, RELEASE_CERT_SHA256 } from './android.js';
 import { memoryPrompt, listFacts, rememberFact, forgetFact, MEMORY_TEXT_LIMIT, MEMORY_SUBJECT_LIMIT } from './memory.js';
 import { journalOverview, listJournal } from './journal.js';
 import { CaptureJobWorker } from './capture-job-worker.js';
@@ -198,7 +199,7 @@ function noteUsage(db, result, kind, userId = null) {
 // Уточнение из карточки. Правила — в server/corrections.js.
 function applyCorrection(db,req,res,next,notify=()=>{},timeZone='Europe/Samara'){try{const body=req.body||{},patch=body.patch||body,providedKey=req.get('Idempotency-Key');if(providedKey!==undefined&&!validIdempotencyKey(providedKey))return res.status(400).json({error:{code:'invalid_idempotency_key',message:'Некорректный ключ идемпотентности.'}});const result=correctCapture(db,{captureId:req.params.id,userId:req.user?.id??null,patch,operationKey:providedKey||null,timeZone});if(result.error)return res.status(result.error.status).json({error:{code:result.error.code,message:result.error.message}});notify();res.json({entry:result.entry,undoGroupId:result.undoGroupId,review:result.review,replayed:result.replayed});}catch(error){next(error);}}
 async function snapshotProvider(ai, requested) { if (requested) return requested; const status = await ai.status(); return providerIds.has(status?.selectedProvider) ? status.selectedProvider : providerIds.has(status?.defaultProvider) ? status.defaultProvider : 'fallback'; }
-export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.join(__dirname, '..', 'data', 'pagent.sqlite'), feedbackAgentTokenHash = process.env.PAGENT_FEEDBACK_AGENT_TOKEN_SHA256 || '', feedbackAgentEmail = process.env.PAGENT_FEEDBACK_AGENT_EMAIL || '', aiService, timeZone = process.env.PAGENT_TIMEZONE || 'Europe/Samara', now = () => new Date(), workerOptions, audit = () => {}, secureCookies, securityOptions = {}, authAdmissionOptions = {}, aiAdmissionOptions = {}, calendarService = null, calendarFetch = globalThis.fetch, calendarWorkerOptions = {}, calendarKey = null, pushTransport = null, reminderWorkerOptions = {}, telegramFetch = globalThis.fetch, telegramOptions = {} } = {}) {
+export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.join(__dirname, '..', 'data', 'pagent.sqlite'), feedbackAgentTokenHash = process.env.PAGENT_FEEDBACK_AGENT_TOKEN_SHA256 || '', feedbackAgentEmail = process.env.PAGENT_FEEDBACK_AGENT_EMAIL || '', androidPackage = process.env.PAGENT_ANDROID_PACKAGE || 'com.yourkizuna.app', androidCertFingerprints = process.env.PAGENT_ANDROID_CERT_SHA256 ?? RELEASE_CERT_SHA256, aiService, timeZone = process.env.PAGENT_TIMEZONE || 'Europe/Samara', now = () => new Date(), workerOptions, audit = () => {}, secureCookies, securityOptions = {}, authAdmissionOptions = {}, aiAdmissionOptions = {}, calendarService = null, calendarFetch = globalThis.fetch, calendarWorkerOptions = {}, calendarKey = null, pushTransport = null, reminderWorkerOptions = {}, telegramFetch = globalThis.fetch, telegramOptions = {} } = {}) {
   audit = contextualAudit(audit);
   const security = createHttpSecurity({ ...securityOptions, ...(secureCookies === undefined ? {} : { secureCookies }) });
   const db = openDatabase(databasePath);
@@ -1172,7 +1173,7 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
     const html = fs.readFileSync(path.join(publicDirectory, file), 'utf8').replace('<html ', '<html data-public-appearance="' + appearance + '" ');
     res.set('Cache-Control', 'no-store').type('html').send(html);
   };
-  for (const file of ['auth.html', 'hello.html', 'mac-download.html']) app.get('/public/' + file, (req, res) => sendPublicPage(req, res, file));
+  for (const file of ['auth.html', 'hello.html', 'mac-download.html', 'android-download.html']) app.get('/public/' + file, (req, res) => sendPublicPage(req, res, file));
   app.use('/public',express.static(path.join(__dirname,'..','public'),{index:false,dotfiles:'deny'}));
   // Без учётной записи открывается только вход: приложение целиком, включая
   // журнал, живёт за ним.
@@ -1180,6 +1181,10 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   // /public/ он видел бы только /public/. Манифест — рядом, ради «Домой» на iPhone.
   app.get('/sw.js',(req,res)=>{ res.set({ 'Cache-Control':'no-store', 'Content-Type':'text/javascript; charset=utf-8' }); res.sendFile('sw.js', { root: publicDirectory, dotfiles: 'deny' }); });
   app.get('/manifest.webmanifest',(req,res)=>{ res.set({ 'Content-Type':'application/manifest+json; charset=utf-8' }); res.sendFile('manifest.webmanifest', { root: publicDirectory, dotfiles: 'deny' }); });
+  // Android-приложение: подтверждение для Chrome и приём «Поделиться».
+  const androidFingerprints = parseFingerprints(androidCertFingerprints);
+  app.get('/.well-known/assetlinks.json',(req,res)=>{ if(!androidFingerprints.length)return res.status(404).json({error:{code:'not_found',message:'Не найдено.'}}); res.json(assetLinks({ packageName:androidPackage, fingerprints:androidFingerprints })); });
+  app.get('/share',(req,res)=>{ const text=sharedText(req.query); res.redirect(302, text ? `/#today?capture=${encodeURIComponent(text)}` : '/'); });
   app.get('/login',(req,res)=>sendPublicPage(req,res,'auth.html'));
   // Гостю корень показывает, что это за приложение, а не форму входа: по
   // ссылке человек попадал на поле почты и не понимал, куда пришёл.
