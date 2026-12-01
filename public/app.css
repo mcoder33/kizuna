@@ -10369,3 +10369,17 @@ button.todo-tomorrow:focus-visible { outline: 2px solid var(--focus); outline-of
 html[data-appearance="workshop"] #todo .entry.dense .entry-meta:has(.todo-tomorrow) { padding-top: 0; }
 html[data-appearance="workshop"] #todo button.todo-tomorrow { color: var(--ws-scene-secondary); }
 html[data-appearance="workshop"] #todo button.todo-tomorrow:hover:not(:disabled) { color: var(--ws-scene-ink); }
+
+/* ИИ-агенты (MCP) в настройках: адрес, список подключений, подсказки. */
+.agents-copy-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.agents-copy-row code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; word-break: break-all; flex: 1 1 220px; }
+.agents-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.agents-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.agents-item-side { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agents-item-side b { overflow-wrap: anywhere; }
+.agents-item-meta { color: var(--muted); font-size: 12px; }
+.agents-howto { margin-top: 12px; font-size: 13px; }
+.agents-howto summary { cursor: pointer; }
+.agents-howto-item { margin-top: 12px; }
+.agents-howto-item .setting-hint { margin: 4px 0; }
+.agents-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; }

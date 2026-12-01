@@ -18,6 +18,7 @@ import { openNotes, refreshNotes } from "./notes.js";
 import { mountGuide } from "./guide.js";
 import { mountAdministration } from "./administration.js";
 import { mountFeedback } from "./feedback.js";
+import { mountAgents } from "./agents.js";
 import { phaseOf, coverFor, plural, hm, duration, minutesOf, longDate, shortDate, isWeekend, MEETINGS, DEALS, PHASE_NAMES } from "./today-cover.js";
 import { FILTER_FIELDS, FILTER_STATUSES, FILTER_NONE, DONE_LANE, defaultFilter, readFilter, mergeConditions, activeConditions, toggleValue, sameFilter, matchesFilter, statusAllowsDone, readOrder, orderKeys, moveKey, placeLast, readShown } from "./board-model.js";
 
@@ -178,6 +179,7 @@ function showProvenance(provenance) {
 const reportsState = { tab: "day", period: "week", dayDate: null };
 const adminArea = mountAdministration({ request, toast, accountKnown: async () => { await accountKnown; return currentUser; }, loadUsers: loadAdmin, loadSettings, loadAi: status, loadUsage });
 const feedbackArea = mountFeedback({ request, accountKnown: async () => { await accountKnown; return currentUser; } });
+const agentsArea = mountAgents({ request, toast });
 let requestedTodayDate = null;
 function dateFromTodayLink(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -245,6 +247,7 @@ function updatePageFromHash() {
     loadCalendarAccounts();
     loadTelegram();
     loadMemory();
+    agentsArea.load();
     // Google возвращает сюда после согласия с итогом в адресе: без слова
     // человек не понял бы, подключилось или нет.
     const calendarOutcome = params.get("calendar");

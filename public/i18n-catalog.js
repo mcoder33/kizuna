@@ -2,6 +2,7 @@
 import { adminCatalogs } from './admin-i18n.js';
 import { workshopCatalogs } from './workshop-i18n.js';
 import { tomorrowCatalogs } from './tomorrow-i18n.js';
+import { agentsCatalogs } from './agents-i18n.js';
 
 export const catalogs = {
   "ru": {
@@ -17004,6 +17005,7 @@ for (const [locale, phrases] of Object.entries(adminCatalogs)) Object.assign(cat
 for (const [locale, phrases] of Object.entries(workshopCatalogs)) Object.assign(catalogs[locale], phrases);
 
 for (const [locale, phrases] of Object.entries(tomorrowCatalogs)) Object.assign(catalogs[locale], phrases);
+for (const [locale, phrases] of Object.entries(agentsCatalogs)) Object.assign(catalogs[locale], phrases);
 
 const importancePhrases = ['Важность', 'Выбрать важность', 'Важность: {value}', 'Наивысшая', 'Высокая', 'Обычная', 'Низкая', 'Сделать прежде остальных', 'Важно продвинуть', 'Без особого приоритета', 'Можно отложить'];
 const importanceTranslations = {

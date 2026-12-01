@@ -15,6 +15,9 @@ import { fileURLToPath } from 'node:url';
 import { openDatabase, createLedger, splitPartsOf, deleteCapture, restoreCapture, unsplitCapture, saveNote, NOTE_BODY_LIMIT, readSettings, writeSettings, recordUsage, usageSummary, attachmentsFor, addAttachment, findAttachment, removeAttachment, ATTACHMENT_SIZE_LIMIT, ATTACHMENTS_PER_CAPTURE, enqueueCaptureJob, cancelCaptureJob, retryCaptureJob, getCaptureJob, getAggregate, replaceInterpretation, completeProjection, undoProjectionCompletion, dayView, getDailyBrief, findDailyBrief, findDailyBriefSource, listEntries, undo, search, exportLedger, resetLedger, fullEntry } from './db.js';
 import { createAiService } from './ai.js';
 import { feedbackAgentAuth } from './feedback-agent-auth.js';
+import { createOAuth } from './oauth.js';
+import { createMcp } from './mcp.js';
+import { createAgentConnections } from './agent-connections.js';
 import { memoryPrompt, listFacts, rememberFact, forgetFact, MEMORY_TEXT_LIMIT, MEMORY_SUBJECT_LIMIT } from './memory.js';
 import { journalOverview, listJournal } from './journal.js';
 import { CaptureJobWorker } from './capture-job-worker.js';
@@ -436,15 +439,22 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   app.use(accounts.attachUser);
   // Агент пожеланий входит токеном, а не кукой — и только в пожелания.
   app.use(feedbackAgentAuth({ db, tokenHash: feedbackAgentTokenHash, email: feedbackAgentEmail, audit }));
+  // Агенты MCP входят своим токеном — и только в маршруты своих инструментов.
+  const agentConnections = createAgentConnections({ db, now, audit });
+  const oauth = createOAuth({ db, now, baseUrl: security.baseUrl, connections: agentConnections, audit });
+  app.use(agentConnections.apiBearer);
   app.use(attachActor);
   app.get('/healthz', (req,res) => {
     try { db.prepare('SELECT 1').get(); res.json({status:'ok'}); }
     catch (error) { audit({event:'health_check_failed',...errorFields(error)}); res.status(503).json({status:'unavailable'}); }
   });
   accounts.registerRoutes(app);
+  oauth.register(app);
+  createMcp({ oauth, connections: agentConnections, audit }).register(app);
   // Отсюда и ниже — только для вошедших. Граница одна и видна глазом: любой
   // маршрут, добавленный после этой строки, закрыт по умолчанию.
   app.use('/api', accounts.requireAuth);
+  agentConnections.registerRoutes(app);
   const clientEvents = mountClientEvents(app, { audit });
   app.stopTelemetry = clientEvents.stop;
   // Чужой идентификатор в адресе не должен открывать чужую запись: владельца
