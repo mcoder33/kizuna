@@ -313,8 +313,8 @@
 .hello-faq-list details:first-child { border-top: 1px solid var(--hello-rule); }
 .hello-faq-list summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; min-height: 72px; padding: 20px 2px; list-style: none; cursor: pointer; font-size: 15px; }
 .hello-faq-list summary::-webkit-details-marker { display: none; }
-.hello-faq-list summary > span { flex: none; color: var(--hello-accent); font-size: 22px; font-weight: 300; transition: transform 160ms; }
-.hello-faq-list details[open] summary > span { transform: rotate(45deg); }
+.hello-faq-list summary > span[aria-hidden="true"] { flex: none; color: var(--hello-accent); font-size: 22px; font-weight: 300; transition: transform 160ms; }
+.hello-faq-list details[open] summary > span[aria-hidden="true"] { transform: rotate(45deg); }
 .hello-faq-list details > p { margin: -4px 30px 22px 2px; color: var(--hello-muted); font-size: 14px; line-height: 1.8; }
 .hello-last-call { display: flex; align-items: center; justify-content: space-between; gap: 28px; margin-bottom: 58px; padding: 48px; border: 1px solid var(--hello-rule); border-radius: 12px; background: var(--hello-soft); }
 .hello-last-call .hello-eyebrow { margin-bottom: 16px; }
