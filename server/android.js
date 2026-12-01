@@ -5,6 +5,9 @@
 // ключа подписи — наше: тогда сайт открывается без адресной строки. Отпечатков
 // бывает несколько (ключ загрузки и ключ подписи Google Play), поэтому список.
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+// Отпечаток ключа, которым подписан APK на сайте (public/downloads). Не
+// секрет: его видно в любом установленном APK. Сам ключ лежит у владельца.
+export const RELEASE_CERT_SHA256 = '49:C7:AC:8D:5C:24:30:B5:6F:03:EE:8C:FE:0D:41:6F:B3:47:94:48:61:99:7A:45:5D:6C:F1:AA:54:88:40:33';
 
 export function parseFingerprints(value = '') {
   return String(value).split(',').map(item => item.trim().toUpperCase()).filter(Boolean).map(item => {

@@ -8,7 +8,8 @@ import path from 'node:path';
 import request from './helpers/http.js';
 import { createApp } from '../server/index.js';
 import { fakeModelService } from './helpers/fake-model.js';
-import { parseFingerprints, sharedText } from '../server/android.js';
+import crypto from 'node:crypto';
+import { parseFingerprints, sharedText, RELEASE_CERT_SHA256 } from '../server/android.js';
 
 for (const name of ['PAGENT_TELEGRAM_BOT_TOKEN', 'PAGENT_TELEGRAM_API_BASE', 'PAGENT_PUBLIC_URL', 'PAGENT_ANDROID_PACKAGE', 'PAGENT_ANDROID_CERT_SHA256']) delete process.env[name];
 const FINGERPRINT = Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, '0').toUpperCase()).join(':');
@@ -27,8 +28,21 @@ test('assetlinks.json подтверждает приложение по отп�
   assert.deepEqual(statement.target, { namespace: 'android_app', package_name: 'com.yourkizuna.app', sha256_cert_fingerprints: [FINGERPRINT, FINGERPRINT] });
 });
 
-test('без отпечатков assetlinks.json нет, а кривой отпечаток не даёт запуститься', async t => {
-  await request(fixture(t)).get('/.well-known/assetlinks.json').expect(404);
+test('по умолчанию сайт подтверждает APK со своей страницы загрузки', async t => {
+  const [statement] = (await request(fixture(t)).get('/.well-known/assetlinks.json').expect(200)).body;
+  assert.deepEqual(statement.target.sha256_cert_fingerprints, [RELEASE_CERT_SHA256]);
+});
+
+test('APK лежит на сайте, и его сумма записана в SHA256SUMS', async t => {
+  const apk = fs.readFileSync(new URL('../public/downloads/Kizuna-android.apk', import.meta.url));
+  const sums = fs.readFileSync(new URL('../public/downloads/SHA256SUMS', import.meta.url), 'utf8');
+  assert.match(sums, new RegExp(`^${crypto.createHash('sha256').update(apk).digest('hex')}  Kizuna-android\\.apk$`, 'm'));
+  const page = await request(fixture(t)).get('/public/android-download.html').expect(200);
+  assert.match(page.text, /href="\/public\/downloads\/Kizuna-android\.apk"/);
+});
+
+test('пустой список отпечатков выключает assetlinks.json, а кривой отпечаток не даёт запуститься', async t => {
+  await request(fixture(t, { androidCertFingerprints: '' })).get('/.well-known/assetlinks.json').expect(404);
   assert.throws(() => parseFingerprints('AA:BB'), /PAGENT_ANDROID_CERT_SHA256/);
 });
 
