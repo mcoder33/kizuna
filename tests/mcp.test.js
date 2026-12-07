@@ -41,6 +41,7 @@ async function connect(app, person, clientId) {
   const { verifier, challenge } = pkce();
   const query = authorizeQuery(clientId, challenge);
   const consent = await person.get(`/oauth/authorize?${query}`).expect(200);
+  assert.equal(consent.headers['referrer-policy'], 'strict-origin');
   assert.match(consent.text, /«ChatGPT»/);
   assert.match(consent.text, /сайту <b>chatgpt\.com<\/b>/);
   assert.match(consent.text, /только если подключение начали вы сами/);
