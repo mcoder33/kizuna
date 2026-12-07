@@ -142,7 +142,7 @@ export function createOAuth({ db, now = () => new Date(), baseUrl, connections, 
       if (parsed.fatal) return res.status(400).type('text/plain; charset=utf-8').send(parsed.fatal);
       if (parsed.error) return redirectWith(res, parsed.redirectUri, { error: parsed.error, state: parsed.state });
       if (!req.user) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
-      res.set('Cache-Control', 'no-store').type('html').send(consentPage(req, parsed));
+      res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'strict-origin' }).type('html').send(consentPage(req, parsed));
     });
 
     app.post('/oauth/authorize', express.urlencoded({ extended: false, limit: '8kb' }), (req, res) => {
