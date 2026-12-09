@@ -1,6 +1,5 @@
 import { t, getLocale, getDetectedLocale } from "./browser-i18n.js";
-// Вход, регистрация и второй фактор. Одна форма на три состояния, потому что
-// это один разговор: «кто ты» — «докажи» — «тебя ещё не пустили».
+// Вход, регистрация, подтверждение почты и второй фактор.
 const $ = (selector) => document.querySelector(selector);
 
 const form = $("#auth-form");
@@ -8,9 +7,13 @@ const email = $("#auth-email");
 const password = $("#auth-password");
 const repeat = $("#auth-password-repeat");
 const code = $("#auth-code");
+const emailCode = $("#auth-email-code");
 const error = $("#auth-error");
 const notice = $("#auth-notice");
 const submit = $("#auth-submit");
+const switchMode = $("#auth-switch");
+const resendEmail = $("#auth-email-resend");
+const changeEmail = $("#auth-email-change");
 
 // Второй фактор спрашивается только после того, как пароль подошёл: спросить
 // код раньше значило бы подсказать, что такой адрес существует.
@@ -18,6 +21,7 @@ const submit = $("#auth-submit");
 // адреса, иначе человек попадал на форму входа и искал, где регистрация.
 let mode = new URLSearchParams(location.search).has("join") ? "register" : "login";
 let needsCode = false;
+let pendingRegistration = null;
 
 function show(element, text) {
   element.textContent = text;
@@ -30,15 +34,29 @@ function clearMessages() {
 
 function paint() {
   const registering = mode === "register";
-  $("#auth-title").textContent = registering ? t("Регистрация") : t("Вход");
-  $("#auth-lead").textContent = registering
-    ? t("Создайте учётную запись и сразу начните пользоваться Кизуной.")
-    : t("Журнал у каждого свой: записи, отчёты и память видит только их автор.");
-  submit.textContent = registering ? t("Зарегистрироваться") : needsCode ? t("Подтвердить") : t("Войти");
-  $("#auth-switch").textContent = registering ? t("Войти") : t("Зарегистрироваться");
+  const confirmingEmail = pendingRegistration !== null;
+  if (confirmingEmail) {
+    $("#auth-title").textContent = t("Подтверждение почты");
+    $("#auth-lead").textContent = t("Мы отправили код на {email}.", { email: pendingRegistration.email });
+    submit.textContent = t("Подтвердить почту");
+  } else if (registering) {
+    $("#auth-title").textContent = t("Регистрация");
+    $("#auth-lead").textContent = t("Создайте учётную запись и сразу начните пользоваться Кизуной.");
+    submit.textContent = t("Зарегистрироваться");
+  } else {
+    $("#auth-title").textContent = t("Вход");
+    $("#auth-lead").textContent = t("Журнал у каждого свой: записи, отчёты и память видит только их автор.");
+    submit.textContent = needsCode ? t("Подтвердить") : t("Войти");
+  }
+  switchMode.textContent = registering ? t("Войти") : t("Зарегистрироваться");
   $("#auth-switch-text").textContent = registering ? t("Уже есть доступ?") : t("Нет учётной записи?");
-  $("#auth-repeat-field").hidden = !registering;
+  $("#auth-email-field").hidden = confirmingEmail;
+  $("#auth-password-field").hidden = confirmingEmail;
+  $("#auth-repeat-field").hidden = !registering || confirmingEmail;
   $("#auth-code-field").hidden = registering || !needsCode;
+  $("#auth-email-code-field").hidden = !confirmingEmail;
+  $("#auth-email-actions").hidden = !confirmingEmail;
+  $("#auth-switch-row").hidden = confirmingEmail;
   password.autocomplete = registering ? "new-password" : "current-password";
   password.placeholder = registering ? t("не короче 10 знаков") : "";
   if (needsCode && !registering) code.focus();
@@ -54,27 +72,63 @@ async function send(path, body) {
   return { ok: response.ok, status: response.status, payload };
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function runAuth(action) {
+  if (submit.disabled) return;
   clearMessages();
-  const address = email.value.trim();
-  if (!address || !password.value) return show(error, t("Заполните почту и пароль."));
-  if (mode === "register" && password.value !== repeat.value)
-    return show(error, t("Пароли не совпадают."));
-
-  submit.disabled = true;
+  const buttons = [submit, switchMode, resendEmail, changeEmail];
+  for (const button of buttons) button.disabled = true;
   try {
+    await action();
+  } catch {
+    show(error, t("Сервер не отвечает."));
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+
+async function register(details, verificationCode) {
+  const detectedLocale = getDetectedLocale();
+  const { status, payload } = await send("/api/auth/register", {
+    ...details,
+    locale: getLocale(),
+    ...(detectedLocale ? { detectedLocale } : {}),
+    code: verificationCode,
+  });
+  if (status === 201) return location.replace(destination());
+  if (status === 202 && payload.verificationRequired === true) {
+    const resent = pendingRegistration !== null;
+    pendingRegistration = details;
+    emailCode.value = "";
+    paint();
+    if (resent) show(notice, t("Код отправлен повторно."));
+    emailCode.focus();
+    return;
+  }
+  show(error, payload.error?.message || t("Не получилось зарегистрироваться."));
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  runAuth(async () => {
+    if (pendingRegistration) {
+      const enteredCode = emailCode.value.trim();
+      if (!/^[0-9]{6}$/.test(enteredCode)) {
+        emailCode.focus();
+        return show(error, t("Введите шестизначный код."));
+      }
+      await register(pendingRegistration, enteredCode);
+      if (!error.hidden) {
+        emailCode.focus();
+        emailCode.select();
+      }
+      return;
+    }
+
+    const address = email.value.trim();
+    if (!address || !password.value) return show(error, t("Заполните почту и пароль."));
     if (mode === "register") {
-      const { ok, payload } = await send("/api/auth/register", {
-        email: address,
-        password: password.value,
-        // The new account keeps the language the guest saw, including the
-        // automatic one chosen by location: it must not switch after signup.
-        locale: getLocale(),
-        ...(getDetectedLocale() ? { detectedLocale: getDetectedLocale() } : {}),
-      });
-      if (!ok) return show(error, payload.error?.message || t("Не получилось зарегистрироваться."));
-      return location.replace(destination());
+      if (password.value !== repeat.value) return show(error, t("Пароли не совпадают."));
+      return register({ email: address, password: password.value });
     }
 
     const { ok, status, payload } = await send("/api/auth/login", {
@@ -98,14 +152,19 @@ form.addEventListener("submit", async (event) => {
     // учётной записи: повторять пароль бессмысленно, и об этом стоит сказать.
     if (status === 403) return show(notice, payload.error?.message || t("Доступ закрыт."));
     show(error, payload.error?.message || t("Не удалось войти."));
-  } catch {
-    show(error, t("Сервер не отвечает."));
-  } finally {
-    submit.disabled = false;
-  }
+  });
 });
 
-$("#auth-switch").addEventListener("click", () => {
+resendEmail.addEventListener("click", () => runAuth(() => register(pendingRegistration)));
+changeEmail.addEventListener("click", () => {
+  pendingRegistration = null;
+  emailCode.value = "";
+  clearMessages();
+  paint();
+  email.focus();
+});
+
+switchMode.addEventListener("click", () => {
   mode = mode === "login" ? "register" : "login";
   needsCode = false;
   code.value = "";
@@ -138,6 +197,8 @@ function destination() {
 
 // Уже вошли — незачем показывать форму; ни одной учётной записи нет — сразу
 // открываем регистрацию, потому что входить пока некому.
+paint();
+email.focus();
 (async () => {
   try {
     const state = await (await fetch("/api/auth/state")).json();
@@ -145,12 +206,11 @@ function destination() {
     if (state.needsBootstrap) {
       mode = "register";
       $("#auth-bootstrap").hidden = false;
+      paint();
     }
   } catch {
     // Состояние не узнали — форма входа всё равно работает.
   }
-  paint();
-  email.focus();
 })();
 
 window.addEventListener("pagent:localechange", () => { paint(); paintTheme(); });

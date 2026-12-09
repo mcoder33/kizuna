@@ -448,6 +448,17 @@ function migrateUsers(db) {
       failed_attempts INTEGER NOT NULL DEFAULT 0,
       locked_until TEXT
     );
+    CREATE TABLE IF NOT EXISTS signup_verifications (
+      email TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      window_start INTEGER NOT NULL,
+      sends INTEGER NOT NULL,
+      code_id TEXT,
+      code_digest BLOB,
+      expires_at INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS user_sessions (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id),
