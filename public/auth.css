@@ -33,6 +33,7 @@
   color: var(--n-52);
   font-size: 14px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .auth-form {
   display: grid;
@@ -103,6 +104,9 @@
   align-items: baseline;
   flex-wrap: wrap;
 }
+#auth-email-actions {
+  column-gap: 14px;
+}
 .linklike {
   border: 0;
   background: none;
@@ -112,6 +116,15 @@
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+#auth-email-actions .linklike {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+#auth-email-actions .linklike:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 .auth-bootstrap {
   margin: 16px 0 0;

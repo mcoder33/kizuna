@@ -14,6 +14,7 @@ import {
 } from './auth.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createAdmission } from './auth-admission.js';
+import { canSendSignupCode, createSignupVerification, signupCodeError } from './signup-verification.js';
 import { pruneDiagnostics } from './diagnostic-retention.js';
 import { clientAddress } from './security.js';
 import QRCode from 'qrcode';
@@ -47,37 +48,31 @@ export function publicUser(row) {
 }
 
 const fail = (res, status, code, message, extra = {}) => res.status(status).json({ error: { code, message, ...extra } });
+const REGISTER_ROUTE = '/api/auth/register';
+const isRegistration = req => req.method === 'POST' && `${req.baseUrl}${req.path}`.toLowerCase().replace(/\/$/, '') === REGISTER_ROUTE;
+const duplicateEmail = { error: [409, 'email_taken', 'Такой адрес уже зарегистрирован.'] };
 
-export function createAccounts({ db, now = () => new Date(), secureCookies = false, audit = () => {}, sessionTtlMs = SESSION_TTL_MS, timeZone = () => 'UTC', onPreferencesChanged = () => {}, onSignupResolved = () => {}, removeAttachmentFile, onAdminChange = () => {}, admissionOptions = {} } = {}) {
+export function createAccounts({ db, now = () => new Date(), secureCookies = false, audit = () => {}, sessionTtlMs = SESSION_TTL_MS, timeZone = () => 'UTC', onPreferencesChanged = () => {}, onSignupResolved = () => {}, removeAttachmentFile, onAdminChange = () => {}, admissionOptions = {}, signupVerificationOptions } = {}) {
   const at = () => now().toISOString();
   const requestContext = new AsyncLocalStorage();
-  const admission = createAdmission({ now: () => now().getTime(), ...admissionOptions });
+  const admissionSettings = { now: () => now().getTime(), ...admissionOptions };
+  const admission = createAdmission(admissionSettings);
   const logEvent = (database, fields) => logAuthEvent(database, { ...fields, ip: requestContext.getStore()?.ip || null });
   const note = (event) => { try { audit(event); } catch {} };
+  const signupVerification = createSignupVerification({ ...signupVerificationOptions, db, now, audit: note });
+  const signupDeliveryAdmission = signupVerification?.send ? createAdmission(admissionSettings) : null;
+  const registrationEmail = value => signupVerification && typeof value !== 'string' ? '' : normalizeEmail(value);
 
   // ── первая учётная запись ────────────────────────────────────────────────
-  // Пока людей нет, приложение открыто настежь: попросить войти не у кого.
-  // Поэтому первый, кто зарегистрируется, становится администратором и
+  // Первый, кто завершает регистрацию, становится администратором и
   // забирает себе журнал, который вёлся до обновления.
   const needsBootstrap = () => countUsers(db) === 0;
 
-  async function registerAccount({ email, password, locale, detectedLocale, userAgent = null }) {
-    const address = normalizeEmail(email);
-    if (!validEmail(address)) return { error: [400, 'invalid_email', 'Введите корректный адрес почты.'] };
-    const problem = passwordProblem(password);
-    if (problem) return { error: [400, 'weak_password', problem] };
-    for (const [name, value, valid] of [['locale', locale, validLocaleSetting], ['detectedLocale', detectedLocale, value => value === null || validDetectedLocale(value)]]) {
-      if (value !== undefined && !valid(value)) return { error: [400, 'invalid_setting', translate(resolveLocale(locale, [detectedLocale]), 'Некорректное значение настройки: {name}.', { name })] };
-    }
-    let first = needsBootstrap();
-    if (findUserByEmail(db, address)) {
-      logEvent(db, { email: address, event: 'register', result: 'duplicate' });
-      return { error: [409, 'email_taken', 'Такой адрес уже зарегистрирован.'] };
-    }
-    const passwordHash = await hashPasswordAsync(password);
-    // Hashing yields: another registration may have completed in the meantime.
-    first = needsBootstrap();
-    if (findUserByEmail(db, address)) return { error: [409, 'email_taken', 'Такой адрес уже зарегистрирован.'] };
+  const finishRegistration = db.transaction(({ address, passwordHash, locale, detectedLocale, code, userAgent }) => {
+    if (findUserByEmail(db, address)) return duplicateEmail;
+    const verificationError = signupVerification?.consume(address, code);
+    if (verificationError) return verificationError;
+    const first = needsBootstrap();
     const user = createUser(db, {
       email: address, passwordHash,
       role: first ? 'admin' : 'user', status: 'active',
@@ -85,12 +80,41 @@ export function createAccounts({ db, now = () => new Date(), secureCookies = fal
     const preferences = {};
     if (locale !== undefined) preferences[`user:${user.id}:locale`] = locale;
     if (detectedLocale !== undefined && detectedLocale !== null) preferences[`user:${user.id}:detectedLocale`] = detectedLocale;
-    if (Object.keys(preferences).length) { writeSettings(db, preferences); onPreferencesChanged(); }
+    const hasPreferences = Object.keys(preferences).length > 0;
+    if (hasPreferences) writeSettings(db, preferences);
     updateUser(db, user.id, { approved_at: at() });
     if (first) adoptOrphanRecords(db, user.id);
+    const token = issueSession(user, { userAgent });
     logEvent(db, { userId: user.id, email: address, event: 'register', result: 'succeeded', detail: first ? 'bootstrap-admin' : null });
-    note({ event: 'user_registered', userId: user.id, result: 'succeeded', role: first ? 'admin' : 'user' });
-    return { user: findUserById(db, user.id), first, userAgent };
+    return { user: findUserById(db, user.id), first, token, hasPreferences };
+  }).immediate;
+
+  async function registerAccount({ email, password, locale, detectedLocale, code, userAgent = null }) {
+    const address = registrationEmail(email);
+    if (!validEmail(address) || (signupVerification && !canSendSignupCode(address))) {
+      return { error: [400, 'invalid_email', 'Введите корректный адрес почты.'] };
+    }
+    const problem = passwordProblem(password);
+    if (problem) return { error: [400, 'weak_password', problem] };
+    for (const [name, value, valid] of [['locale', locale, validLocaleSetting], ['detectedLocale', detectedLocale, value => value === null || validDetectedLocale(value)]]) {
+      if (value !== undefined && !valid(value)) return { error: [400, 'invalid_setting', translate(resolveLocale(locale, [detectedLocale]), 'Некорректное значение настройки: {name}.', { name })] };
+    }
+    if (findUserByEmail(db, address)) {
+      logEvent(db, { email: address, event: 'register', result: 'duplicate' });
+      return duplicateEmail;
+    }
+    if (signupVerification) {
+      if (signupVerification.unavailable) return signupVerification.unavailable;
+      if (code === undefined) return signupVerification.send(address, resolveLocale(locale, [detectedLocale]));
+      const error = signupCodeError(code);
+      if (error) return error;
+    }
+    const passwordHash = await hashPasswordAsync(password);
+    const result = finishRegistration({ address, passwordHash, locale, detectedLocale, code, userAgent });
+    if (result.error) return result;
+    if (result.hasPreferences) onPreferencesChanged();
+    note({ event: 'user_registered', userId: result.user.id, result: 'succeeded', role: result.user.role });
+    return { user: result.user, first: result.first, token: result.token };
   }
 
   // ── сессия ───────────────────────────────────────────────────────────────
@@ -109,6 +133,7 @@ export function createAccounts({ db, now = () => new Date(), secureCookies = fal
   // видно, какие маршруты открыты намеренно.
   function attachUser(req, res, next) {
     req.user = null;
+    if (signupVerification && isRegistration(req)) return next();
     const token = readCookie(req.get('cookie'), SESSION_COOKIE);
     if (!token) return next();
     const tokenHash = hashToken(token);
@@ -202,12 +227,17 @@ export function createAccounts({ db, now = () => new Date(), secureCookies = fal
 
   // ── маршруты ─────────────────────────────────────────────────────────────
   function registerRoutes(app) {
-    const expensiveRoutes = new Set(['/register', '/login', '/password', '/totp/setup', '/totp/enable', '/totp/disable', '/totp/recovery-codes']);
+    const expensiveRoutes = new Set(['/login', '/password', '/totp/setup', '/totp/enable', '/totp/disable', '/totp/recovery-codes']);
     app.use('/api/auth', (req, res, next) => {
       const ip = clientAddress(req);
-      if (req.method !== 'POST' || !expensiveRoutes.has(req.path)) return requestContext.run({ ip, secure: req.secure }, next);
-      const release = admission.enter({ ip, email: normalizeEmail(req.body?.email || req.user?.email || ''), kind: req.path === '/register' ? 'register' : req.path === '/login' ? 'login' : 'reauth' });
-      if (!release) { logAuthEvent(db, { ip, email: normalizeEmail(req.body?.email), event: 'admission', result: 'rate_limited' }); res.set('Retry-After', '60'); return fail(res, 429, 'too_many_attempts', 'Слишком много попыток. Попробуйте позже.'); }
+      const registering = isRegistration(req);
+      if (!registering && (req.method !== 'POST' || !expensiveRoutes.has(req.path))) return requestContext.run({ ip, secure: req.secure }, next);
+      const sendingCode = registering && signupDeliveryAdmission && req.body?.code === undefined;
+      const limiter = sendingCode ? signupDeliveryAdmission : admission;
+      const normalize = registering ? registrationEmail : normalizeEmail;
+      const release = limiter.enter({ ip, email: normalize(req.body?.email || req.user?.email || ''), kind: registering ? 'register' : req.path === '/login' ? 'login' : 'reauth' });
+      if (!release) { logAuthEvent(db, { ip, email: normalize(req.body?.email), event: 'admission', result: 'rate_limited' }); res.set('Retry-After', '60'); return fail(res, 429, 'too_many_attempts', 'Слишком много попыток. Попробуйте позже.'); }
+      if (sendingCode) return requestContext.run({ ip, secure: req.secure, releaseSignup: release }, next);
       res.once('finish', release); res.once('close', release);
       requestContext.run({ ip, secure: req.secure }, next);
     });
@@ -215,13 +245,16 @@ export function createAccounts({ db, now = () => new Date(), secureCookies = fal
     // первого администратора и не вошли ли мы уже.
     app.get('/api/auth/state', (req, res) => res.json({ authenticated: Boolean(req.user), needsBootstrap: needsBootstrap(), user: publicUser(req.user) }));
 
-    app.post('/api/auth/register', async (req, res, next) => {
+    app.post(REGISTER_ROUTE, async (req, res, next) => {
       try {
-        const result = await registerAccount({ email: req.body?.email, password: req.body?.password, locale: req.body?.locale, detectedLocale: req.body?.detectedLocale, userAgent: req.get('user-agent') });
+        const result = await registerAccount({ email: req.body?.email, password: req.body?.password, locale: req.body?.locale, detectedLocale: req.body?.detectedLocale, code: req.body?.code, userAgent: req.get('user-agent') });
+        if (result.retryAfter) res.set('Retry-After', String(result.retryAfter));
         if (result.error) return fail(res, ...result.error);
-        setSessionCookie(res, issueSession(result.user, { userAgent: req.get('user-agent') }));
-        res.status(201).json({ user: publicUser(findUserById(db, result.user.id)), first: result.first });
+        if (result.verificationRequired) return res.status(202).json({ verificationRequired: true });
+        setSessionCookie(res, result.token);
+        res.status(201).json({ user: publicUser(result.user), first: result.first });
       } catch (error) { if (error?.code === 'auth_busy') { res.set('Retry-After', '1'); fail(res, 429, 'too_many_attempts', 'Слишком много попыток. Попробуйте позже.'); } else next(error); }
+      finally { requestContext.getStore()?.releaseSignup?.(); }
     });
 
     app.post('/api/auth/login', async (req, res, next) => {
@@ -469,6 +502,7 @@ export function createAccounts({ db, now = () => new Date(), secureCookies = fal
   const cleanup = () => {
     try {
       purgeExpiredSessions(db, at());
+      signupVerification?.prune?.();
       const pruned = pruneDiagnostics(db, {at: now()});
       if (pruned.auth || pruned.search) note({event:'diagnostics_pruned',count:pruned.auth+pruned.search});
     } catch (error) { note({event:'diagnostics_cleanup_failed',errorCode:error?.code || 'storage_error'}); }

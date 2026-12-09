@@ -38,13 +38,13 @@
           ><span class="brand-word" data-i18n="Кизуна">Кизуна</span></a
         >
 
-        <h1 id="auth-title" data-i18n="Вход">Вход</h1>
-        <p id="auth-lead" class="auth-lead" data-i18n="Журнал у каждого свой: записи, отчёты и память видит только их автор.">
+        <h1 id="auth-title">Вход</h1>
+        <p id="auth-lead" class="auth-lead">
           Журнал у каждого свой: записи, отчёты и память видит только их автор.
         </p>
 
         <form id="auth-form" class="auth-form" novalidate>
-          <label class="auth-field" for="auth-email"
+          <label class="auth-field" for="auth-email" id="auth-email-field"
             ><span data-i18n="Почта">Почта</span
             ><input
               id="auth-email"
@@ -54,15 +54,14 @@
               required
               placeholder="you@example.com"
           /></label>
-          <label class="auth-field" for="auth-password"
+          <label class="auth-field" for="auth-password" id="auth-password-field"
             ><span data-i18n="Пароль">Пароль</span
             ><input
               id="auth-password"
               type="password"
               autocomplete="current-password"
               required
-              placeholder="не короче 10 знаков"
-           data-i18n-attrs="{&quot;placeholder&quot;: &quot;не короче 10 знаков&quot;}"/></label>
+          /></label>
           <label class="auth-field" for="auth-password-repeat" id="auth-repeat-field" hidden
             ><span data-i18n="Пароль ещё раз">Пароль ещё раз</span
             ><input id="auth-password-repeat" type="password" autocomplete="new-password"
@@ -76,14 +75,32 @@
               autocomplete="one-time-code"
               placeholder="6 цифр или резервный код"
            data-i18n-attrs="{&quot;placeholder&quot;: &quot;6 цифр или резервный код&quot;}"/></label>
+          <label class="auth-field" for="auth-email-code" id="auth-email-code-field" hidden>
+            <span data-i18n="Код из письма">Код из письма</span>
+            <input
+              id="auth-email-code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              aria-describedby="auth-lead"
+              maxlength="6"
+              pattern="[0-9]{6}"
+              required
+            />
+          </label>
           <p id="auth-error" class="auth-error" role="alert" hidden></p>
           <p id="auth-notice" class="auth-notice" role="status" hidden></p>
-          <button id="auth-submit" class="primary auth-submit" type="submit" data-i18n="Войти">Войти</button>
+          <button id="auth-submit" class="primary auth-submit" type="submit">Войти</button>
         </form>
 
-        <p class="auth-switch">
-          <span id="auth-switch-text" data-i18n="Нет учётной записи?">Нет учётной записи?</span>
-          <button id="auth-switch" class="linklike" type="button" data-i18n="Зарегистрироваться">Зарегистрироваться</button>
+        <div id="auth-email-actions" class="auth-switch" hidden>
+          <button id="auth-email-resend" class="linklike" type="button" data-i18n="Отправить код ещё раз">Отправить код ещё раз</button>
+          <button id="auth-email-change" class="linklike" type="button" data-i18n="Изменить адрес">Изменить адрес</button>
+        </div>
+
+        <p id="auth-switch-row" class="auth-switch">
+          <span id="auth-switch-text">Нет учётной записи?</span>
+          <button id="auth-switch" class="linklike" type="button">Зарегистрироваться</button>
         </p>
 
         <p id="auth-bootstrap" class="auth-bootstrap" hidden data-i18n="В приложении ещё нет ни одной учётной записи. Первая станет
@@ -99,7 +116,7 @@
         type="button"
         aria-label="Сменить тему оформления"
         title="Сменить тему оформления"
-       data-i18n-attrs="{&quot;aria-label&quot;: &quot;Сменить тему оформления&quot;, &quot;title&quot;: &quot;Сменить тему оформления&quot;}"></button>
+      ></button>
       </div>
     </main>
     <script type="module" src="/public/auth.js"></script>
