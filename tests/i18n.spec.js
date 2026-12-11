@@ -396,14 +396,14 @@ test('personal timezone follows browser/native detection, preserves manual choic
     const original = (await (await page.request.get('/api/settings')).json()).settings.timeZone;
     await page.request.put('/api/settings', { data: { locale: 'en', requestedTimeZone: 'system', detectedTimeZone: 'UTC' } });
     await page.goto('/#settings');
-    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).settings.detectedTimeZone).toBe('America/New_York');
+    expect((await (await page.request.get('/api/settings')).json()).settings.detectedTimeZone).toBe('UTC');
     await expect(page.locator('#setting-effectiveTimeZone')).toHaveText('America/New_York');
     await page.locator('#setting-requestedTimeZone').selectOption('Europe/Berlin');
     await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).timeZone).toBe('Europe/Berlin');
     await page.reload();
     await expect(page.locator('#setting-requestedTimeZone')).toHaveValue('Europe/Berlin');
     await page.evaluate(() => { window.KizunaSystemTimeZone = 'Asia/Tokyo'; window.dispatchEvent(new CustomEvent('pagent:systemtimezonechange')); });
-    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).settings.detectedTimeZone).toBe('Asia/Tokyo');
+    expect((await (await page.request.get('/api/settings')).json()).settings.detectedTimeZone).toBe('UTC');
     await expect(page.locator('#setting-effectiveTimeZone')).toHaveText('Europe/Berlin');
     await page.locator('#setting-requestedTimeZone').selectOption('system');
     await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).timeZone).toBe('Asia/Tokyo');
@@ -421,7 +421,7 @@ test('personal timezone follows browser/native detection, preserves manual choic
     expect((await page.request.post('/api/auth/login', { data: { email: secondEmail, password } })).ok()).toBeTruthy();
     await page.goto('/#settings');
     await expect(page.locator('#setting-requestedTimeZone')).toHaveValue('system');
-    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).timeZone).toBe('America/New_York');
+    await expect(page.locator('#setting-effectiveTimeZone')).toHaveText('America/New_York');
     await page.locator('#account-summary').click();
     await page.locator('#account-logout').click();
     await page.waitForURL(baseURL + '/login');

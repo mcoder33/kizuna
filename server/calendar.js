@@ -371,8 +371,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     items.sort((left, right) => left.date.localeCompare(right.date) || (left.time === null) - (right.time === null) || (left.time || '').localeCompare(right.time || ''));
     return { items, overdue };
   }
-  function externalItems({ userId, from, to }) {
-    const zone = timeZone(userId);
+  function externalItems({ userId, from, to, zone }) {
     const fromUtc = zonedToUtc({ year: Number(from.slice(0, 4)), month: Number(from.slice(5, 7)), day: Number(from.slice(8, 10)) }, zone);
     const toUtc = zonedToUtc({ year: Number(to.slice(0, 4)), month: Number(to.slice(5, 7)), day: Number(to.slice(8, 10)) + 1 }, zone);
     // Свои же отправленные события в чужом календаре не показываются второй
@@ -418,16 +417,16 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     }
     return out;
   }
-  function view({ userId, from, to, borrowed = [] }) {
+  function view({ userId, from, to, borrowed = [], viewTimeZone = timeZone(userId) }) {
     if (!validDate(from) || !validDate(to) || from > to) return { error: 'invalid_range' };
     const spanDays = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
     if (spanDays > RANGE_LIMIT_DAYS) return { error: 'range_too_wide' };
-    const today = dateInZone(now(), timeZone(userId));
+    const today = dateInZone(now(), viewTimeZone);
     const own = ownItems({ userId, from, to, today, borrowed });
     return {
-      from, to, today, timeZone: timeZone(userId),
+      from, to, today, timeZone: viewTimeZone,
       defaults: { meetingMinutes: DEFAULT_MEETING_MINUTES, taskMinutes: DEFAULT_TASK_MINUTES },
-      items: own.items, overdue: own.overdue, external: externalItems({ userId, from, to }),
+      items: own.items, overdue: own.overdue, external: externalItems({ userId, from, to, zone: viewTimeZone }),
       accounts: listAccounts(userId).map(account => ({ id: account.id, label: account.label, provider: account.provider, color: account.color, mode: account.mode, disabled: account.disabled, syncedAt: account.syncedAt, syncError: account.syncError, calendars: account.calendars.filter(calendar => calendar.selected).map(calendar => ({ id: calendar.id, name: calendar.name, color: calendar.color, writable: calendar.writable })) })),
       googleReady: googleReady(),
     };
@@ -666,7 +665,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
   // события (Яндекс и iCloud шлют iTIP сами, как для любого клиента), у Google
   // — responseStatus своего участника. Отвечать можно и на экземпляр повтора:
   // ответ уходит серии, как в Календаре macOS.
-  async function respondExternalEvent({ userId, id, status, comment }) {
+  async function respondExternalEvent({ userId, id, status, comment, viewTimeZone = timeZone(userId) }) {
     const row = externalRow(userId, id);
     if (!row) return { error: 'not_found' };
     if (row.disabled_at) return { error: 'account_not_found' };
@@ -697,11 +696,11 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     db.prepare('UPDATE calendar_events SET attendees_json=?, etag=CASE WHEN id=? THEN ? ELSE etag END, updated_at=? WHERE account_id=? AND uid=?').run(JSON.stringify(attendees.map(({ self, ...attendee }) => attendee)), row.id, etag, nowIso(), row.account_id, row.uid);
     report({ event: 'calendar_external_responded', provider: row.provider, status });
     changed();
-    return { event: externalInfo(externalRow(userId, id)) };
+    return { event: externalInfo(externalRow(userId, id), viewTimeZone) };
   }
   // Перенос в другой календарь той же учётной записи: у Google — events.move,
   // по CalDAV — тот же файл кладётся в новую коллекцию и убирается из старой.
-  async function moveExternalEvent({ userId, id, calendarId }) {
+  async function moveExternalEvent({ userId, id, calendarId, viewTimeZone = timeZone(userId) }) {
     const row = externalRow(userId, id);
     const refused = externalWritable(row);
     if (refused) return { error: refused };
@@ -709,7 +708,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     const calendars = JSON.parse(row.calendars_json || '[]');
     const target = calendars.find(calendar => calendar.id === calendarId && calendar.writable !== false);
     if (!target) return { error: 'calendar_not_found' };
-    if (target.id === row.calendar_id) return { event: externalInfo(row) };
+    if (target.id === row.calendar_id) return { event: externalInfo(row, viewTimeZone) };
     let stored = { href: row.href, etag: row.etag, uid: row.uid };
     try {
       if (row.provider === 'caldav') {
@@ -726,7 +725,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     db.prepare('UPDATE calendar_events SET calendar_id=?, href=?, etag=?, uid=?, updated_at=? WHERE account_id=? AND uid=?').run(target.id, stored.href, stored.etag, stored.uid, nowIso(), row.account_id, row.uid);
     report({ event: 'calendar_external_moved', provider: row.provider });
     changed();
-    return { event: externalInfo(externalRow(userId, id)) };
+    return { event: externalInfo(externalRow(userId, id), viewTimeZone) };
   }
 
   // ── чужие события: перенос, переименование, удаление из сетки ──
@@ -735,8 +734,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     if (!key) return null;
     return db.prepare(`SELECT e.*, a.user_id, a.mode, a.provider, a.username, a.server_url, a.preset, a.credentials_enc, a.calendars_json, a.label account_label, a.color account_color, a.disabled_at FROM calendar_events e JOIN calendar_accounts a ON a.id=e.account_id WHERE e.id=? AND a.user_id IS ?`).get(key, userId) || null;
   }
-  function externalInfo(row) {
-    const tz = timeZone(row.user_id);
+  function externalInfo(row, tz = timeZone(row.user_id)) {
     const calendar = JSON.parse(row.calendars_json || '[]').find(item => item.id === row.calendar_id) || null;
     const base = { id: `ext:${row.id}`, title: row.mode === 'busy' ? 'Занято' : row.title, source: row.account_label, calendarId: row.calendar_id, calendarName: calendar?.name || row.account_label, color: calendar?.color || null, location: row.mode === 'busy' ? null : row.location, joinUrl: row.mode === 'busy' ? null : safeExternalUrl(row.join_url), href: safeExternalUrl(row.href), recurring: Boolean(row.instance_key), seriesId: row.mode === 'busy' ? null : row.series_uid || row.uid, editable: !externalWritable(row), movable: !externalWritable(row) && !(row.provider === 'caldav' && row.instance_key), ...(row.mode === 'busy' ? { attendees: [], organizer: null, repeat: null, url: null, me: null } : eventPeople(row)) };
     if (row.all_day) return { ...base, allDay: true, date: row.start_at.slice(0, 10), time: null, end: null };
@@ -751,7 +749,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     if (!calendar || calendar.writable === false) return 'calendar_not_found';
     return null;
   }
-  async function updateExternalEvent({ userId, id, title, date, time, end }) {
+  async function updateExternalEvent({ userId, id, title, date, time, end, viewTimeZone = timeZone(userId) }) {
     const row = externalRow(userId, id);
     const refused = externalWritable(row);
     if (refused) return { error: refused };
@@ -760,8 +758,8 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     if (time !== undefined && time !== null && !validTime(time)) return { error: 'invalid_schedule' };
     if (end !== undefined && end !== null && (!validTime(end) || (time === null))) return { error: 'invalid_schedule' };
     const titleOnly = date === undefined && time === undefined && end === undefined;
-    const tz = timeZone(userId);
-    const current = externalInfo(row);
+    const tz = viewTimeZone;
+    const current = externalInfo(row, tz);
     const nextDate = date ?? current.date;
     const nextTime = time === undefined ? current.time : time;
     // Перенос по времени сохраняет длительность; конец меняется только явно.
@@ -813,7 +811,7 @@ export function createCalendarService({ db, secrets, now = () => new Date(), tim
     else db.prepare('UPDATE calendar_events SET title=?, start_at=?, end_at=?, all_day=?, etag=?, updated_at=? WHERE id=?').run(nextTitle ?? row.title, startAt.toISOString(), endAt.toISOString(), event.allDay ? 1 : 0, etag, nowIso(), row.id);
     report({ event: 'calendar_external_updated', provider: row.provider });
     changed();
-    return { event: externalInfo(externalRow(userId, id)) };
+    return { event: externalInfo(externalRow(userId, id), viewTimeZone) };
   }
   // Удаление: у одиночного события — само событие; у экземпляра повтора — по
   // выбору человека либо только этот экземпляр (scope 'instance'), либо вся

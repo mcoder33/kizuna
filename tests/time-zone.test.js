@@ -54,6 +54,22 @@ test('personal zones isolate settings and midnight views while accounting stays 
  }finally{app.database.close();}
 });
 
+test('day and calendar use the device zone without changing the background schedule',async()=>{
+ const app=makeApp({now:()=>new Date('2026-12-11T02:00:00Z')});
+ try{
+  const api=authed(app), day='/api/day', calendar='/api/calendar?from=2026-12-10&to=2026-12-11';
+  const header='X-Kizuna-Device-Time-Zone';
+  await api.put('/api/settings').send({requestedTimeZone:'system',detectedTimeZone:'America/New_York'}).expect(200);
+  assert.equal((await api.get(day).set(header,'Europe/Samara').expect(200)).body.date,'2026-12-11');
+  assert.equal((await api.get(day).set(header,'America/New_York').expect(200)).body.date,'2026-12-10');
+  assert.equal((await api.get(calendar).set(header,'Europe/Samara').expect(200)).body.today,'2026-12-11');
+  assert.equal((await api.get(calendar).set(header,'Invalid/Zone').expect(200)).body.timeZone,'America/New_York');
+  assert.equal(userTimeZone(app.database,api.user.id),'America/New_York');
+  await api.put('/api/settings').send({requestedTimeZone:'Europe/Samara'}).expect(200);
+  assert.equal((await api.get(calendar).set(header,'America/New_York').expect(200)).body.timeZone,'Europe/Samara');
+ }finally{app.database.close();}
+});
+
 test('queue and retry retain server-generated timezone/reference and all manual overrides',async()=>{
  let clock=new Date('2026-10-01T23:30:00Z');const calls=[];let fail=true;
  const fallback=createAiService({env:{}});
