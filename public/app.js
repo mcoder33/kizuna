@@ -78,6 +78,7 @@ async function requestResponse(url, options = {}) {
   const headers = {
       "Content-Type": "application/json",
       "Accept-Language": getLocale(),
+      "X-Kizuna-Device-Time-Zone": getDetectedTimeZone() || getTimeZone(),
       ...(options.headers || {}),
     },
     isCorrection = /^\/api\/captures\/[0-9a-f-]{36}\/corrections$/i.test(url),
@@ -5900,22 +5901,22 @@ function paintTimeZoneSetting() {
   const effective = $("#setting-effectiveTimeZone");
   if (effective) effective.textContent = getTimeZone();
 }
-async function persistTimeZone(choice, { detectionOnly = false } = {}) {
+async function persistTimeZone(choice) {
   const revision = ++timeZoneSaveRevision;
   const detectedTimeZone = getDetectedTimeZone(appSettings.detectedTimeZone);
-  if (!detectionOnly) {
-    pendingTimeZoneChoice = choice;
-    setTimeZone(choice);
-    paintTimeZoneSetting();
-  }
+  pendingTimeZoneChoice = choice;
+  setTimeZone(choice);
+  paintTimeZoneSetting();
   settingsPreferenceSaveQueue = settingsPreferenceSaveQueue.then(async () => {
     try {
-      const patch = { ...(detectionOnly ? {} : { requestedTimeZone: choice }), ...(detectedTimeZone ? { detectedTimeZone } : {}) };
+      // Только явный выбор «Как на устройстве» задаёт серверный пояс для
+      // фоновых напоминаний. Открытие приложения на другом устройстве его не меняет.
+      const patch = { requestedTimeZone: choice, ...(choice === "system" && detectedTimeZone ? { detectedTimeZone } : {}) };
       const payload = await request("/api/settings", { method: "PUT", body: JSON.stringify(patch) });
       appSettings = { ...appSettings, requestedTimeZone: payload.settings.requestedTimeZone, detectedTimeZone: payload.settings.detectedTimeZone };
       if (revision !== timeZoneSaveRevision) return;
       pendingTimeZoneChoice = null;
-      initTimeZone({ ...payload, settings: appSettings });
+      initTimeZone({ settings: appSettings });
       paintTimeZoneSetting();
       announceTimeZoneSaved();
       load().catch(() => {});
@@ -5935,8 +5936,7 @@ async function persistTimeZone(choice, { detectionOnly = false } = {}) {
 }
 function detectChangedTimeZone() {
   if (!Object.hasOwn(appSettings, "requestedTimeZone") || pendingTimeZoneChoice !== null) return;
-  const detected = getDetectedTimeZone(appSettings.detectedTimeZone);
-  if (detected && detected !== appSettings.detectedTimeZone) persistTimeZone(appSettings.requestedTimeZone, { detectionOnly: true });
+  initTimeZone({ settings: appSettings });
 }
 settingInput("requestedTimeZone")?.addEventListener("change", event => persistTimeZone(event.target.value));
 window.addEventListener("focus", detectChangedTimeZone);
@@ -5961,18 +5961,13 @@ async function loadSettings() {
     }
     paintSettings(payload, { submittedValues });
     const detectedLocale = getDetectedLocale(appSettings.detectedLocale);
-    const detectedTimeZone = getDetectedTimeZone(appSettings.detectedTimeZone);
     const patch = {};
     if (detectedLocale && appSettings.detectedLocale !== detectedLocale) patch.detectedLocale = detectedLocale;
-    if (detectedTimeZone && appSettings.detectedTimeZone !== detectedTimeZone) patch.detectedTimeZone = detectedTimeZone;
     if (Object.keys(patch).length) {
-      const detectionTimeZoneRevision = timeZoneSaveRevision;
       settingsPreferenceSaveQueue = settingsPreferenceSaveQueue.then(async () => {
         try {
           const detected = await request("/api/settings", { method: "PUT", body: JSON.stringify(patch) });
-          if (timeZoneSaveRevision !== detectionTimeZoneRevision) detected.timeZone = undefined;
           paintSettings(detected, { updatedFields: Object.keys(patch) });
-          if (Object.hasOwn(patch, "detectedTimeZone") && timeZoneSaveRevision === detectionTimeZoneRevision && pendingTimeZoneChoice === null) announceTimeZoneSaved();
         } catch {
           // Device detection must not prevent a later explicit choice saving.
         }

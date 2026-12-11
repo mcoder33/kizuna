@@ -23,9 +23,9 @@ export function timeZoneDetail() { return { timeZone: effectiveTimeZone, request
 export function initTimeZone(payload, pendingChoice = null) {
   const settings = payload?.settings || {};
   requestedTimeZone = pendingChoice ?? (settings.requestedTimeZone === 'system' ? 'system' : normalizeTimeZone(settings.requestedTimeZone) || 'system');
-  detectedTimeZone = normalizeTimeZone(settings.detectedTimeZone);
+  detectedTimeZone = getDetectedTimeZone(settings.detectedTimeZone);
   fallbackTimeZone = normalizeTimeZone(settings.timeZone) || fallbackTimeZone;
-  publishTimeZone(pendingChoice === null && normalizeTimeZone(payload?.timeZone) || resolveTimeZone(requestedTimeZone, detectedTimeZone, fallbackTimeZone));
+  publishTimeZone(resolveTimeZone(requestedTimeZone, detectedTimeZone, fallbackTimeZone));
 }
 export function setTimeZone(choice) {
   requestedTimeZone = choice === 'system' ? 'system' : normalizeTimeZone(choice) || 'system';

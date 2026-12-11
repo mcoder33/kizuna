@@ -27,10 +27,10 @@ function columnNames(db, userId) {
 
 // Встреча закончилась, если её конец уже позади: по дате конца и, в тот же
 // день, по времени. События на весь день встречами не считаются.
-function meetingsOf(calendar, { userId, from, to, today, nowTime }) {
+function meetingsOf(calendar, { userId, from, to, today, nowTime, timeZone }) {
   if (!calendar || typeof calendar.view !== 'function') return [];
   let view;
-  try { view = calendar.view({ userId, from, to }); } catch { return []; }
+  try { view = calendar.view({ userId, from, to, viewTimeZone: timeZone }); } catch { return []; }
   const out = [];
   for (const item of view?.external || []) {
     if (item.allDay || item.me?.status === 'declined' || item.title === 'Занято' || !item.date) continue;
@@ -74,7 +74,7 @@ export function doneView(db, { userId, from, to, now = new Date(), timeZone = 'E
   }
   // У закрытого дела с подзадачами — их счёт; у встреч из календаря и старых отчётов их нет.
   withSubtaskCounts(db, items.filter(item => !item.legacy), userId, { today });
-  for (const meeting of meetingsOf(calendar, { userId, from, to, today, nowTime: timeInZone(now, timeZone) }))
+  for (const meeting of meetingsOf(calendar, { userId, from, to, today, nowTime: timeInZone(now, timeZone), timeZone }))
     if (inRange(meeting.date)) items.push({ id: meeting.id, title: meeting.title, date: meeting.date, time: meeting.time, kind: 'meeting', column: MEETINGS_COLUMN, auto: true });
 
   const byDate = new Map();
