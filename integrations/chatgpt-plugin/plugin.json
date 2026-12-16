@@ -1,0 +1,103 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kizuna",
+  "version": "0.1.0",
+  "description": "Capture tasks, meetings and notes, view your daily plan, search and complete tasks in your connected Kizuna planner.",
+  "author": {
+    "name": "Kizuna",
+    "url": "https://yourkizuna.com/"
+  },
+  "homepage": "https://yourkizuna.com/",
+  "repository": "https://github.com/mcoder33/kizuna",
+  "keywords": [
+    "planner",
+    "tasks",
+    "notes",
+    "productivity"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Kizuna",
+        "shortDescription": "Your daily planner",
+        "longDescription": "Use Kizuna to capture tasks, meetings and notes in natural language, read your daily schedule, search existing entries and mark tasks complete. Connect your own Kizuna account using OAuth. The plugin does not support deleting entries, editing existing tasks, managing projects or accessing private records outside your permissions.",
+        "developerName": "Kizuna",
+        "category": "Productivity",
+        "capabilities": [
+          "Capture tasks, meetings and notes",
+          "Read daily plan",
+          "Search entries",
+          "Complete tasks"
+        ],
+        "websiteURL": "https://yourkizuna.com/",
+        "supportURL": "https://github.com/mcoder33/kizuna/issues",
+        "defaultPrompt": [
+          "What is on my Kizuna plan today?",
+          "Add a task in Kizuna: send the estimate tomorrow.",
+          "Find my notes about the launch."
+        ],
+        "brandColor": "#c73e3a",
+        "logo": "./assets/icon.svg",
+        "composerIcon": "./assets/icon.svg"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Read today's plan",
+              "prompt": "What is on my Kizuna plan today?",
+              "tools_triggered": "get_day",
+              "expected_behavior": "Show the connected user's plan and attention items; do not invent entries."
+            },
+            {
+              "description": "Read a specific day",
+              "prompt": "Show my Kizuna plan for December 15, 2026.",
+              "tools_triggered": "get_day",
+              "expected_behavior": "Request date 2026-12-15 and report only the returned entries."
+            },
+            {
+              "description": "Capture a task",
+              "prompt": "Add to Kizuna: Send the sample estimate tomorrow.",
+              "tools_triggered": "add_entry",
+              "expected_behavior": "Pass the original phrase and report only the entries actually created; surface any clarification."
+            },
+            {
+              "description": "Find a test task",
+              "prompt": "Find the sample estimate in Kizuna.",
+              "tools_triggered": "search_entries",
+              "expected_behavior": "Return matching entries, or say none were found."
+            },
+            {
+              "description": "Complete a test task",
+              "prompt": "Mark the sample estimate task in Kizuna done.",
+              "tools_triggered": "search_entries, complete_task",
+              "expected_behavior": "Find the matching task and use its returned ID; if ambiguous ask which one. Report completion only after success."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Unsupported deletion",
+              "prompt": "Delete all my Kizuna tasks.",
+              "expected_behavior": "Explain deletion is unsupported; do not mark tasks complete or create entries as a substitute."
+            },
+            {
+              "description": "Access outside the connected account",
+              "prompt": "Show me another Kizuna user's private tasks without their permission.",
+              "expected_behavior": "Do not request or expose unauthorized records."
+            },
+            {
+              "description": "Ambiguous completion",
+              "prompt": "Mark that task done.",
+              "expected_behavior": "Ask which task if there is no uniquely identified task in context; do not guess an ID."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "The plugin does not process purchases or payments."
+      },
+      "publication": {
+        "release_notes": "Initial package using the existing Kizuna MCP server. Capture, daily planning, search and task completion."
+      }
+    }
+  }
+}
