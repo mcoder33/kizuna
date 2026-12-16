@@ -8,6 +8,8 @@ Kizuna is a daily planner you write to the way you talk.
 
 Kizuna splits that sentence into two tasks. The estimate lands on today's list, and the call with Anya goes into tomorrow's plan at 11:00.
 
+When actions share a goal, Kizuna groups them as subtasks. For example, “Tomorrow at 11, review the estimate with Anya and send Igor the results” creates two steps for tomorrow with one reminder for the main task.
+
 **[Try Kizuna in your browser →](https://yourkizuna.com/)** · You can start right after signing up. There are apps [for Mac](https://yourkizuna.com/public/mac-download.html) and [for Android](https://yourkizuna.com/public/android-download.html), and you can connect Kizuna to ChatGPT, Claude and other AI agents.
 
 [![Kizuna's “Today” screen in the autumn theme: a capture field on top, the schedule and tasks for the day below.](docs/design/workshop/today-day.jpg)](https://yourkizuna.com/)

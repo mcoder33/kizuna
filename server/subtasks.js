@@ -32,6 +32,8 @@ function parse(json, fallback) { try { return JSON.parse(json); } catch { return
 // Все живые дети переданных родителей одним запросом: обход идёт по уровням,
 // а не по одной записи, и дерево в сотню шагов стоит нескольких запросов.
 // SQLite принимает до 999 параметров — родители режутся пачками.
+// У шагов из одной записи совпадает created_at. При равном времени порядок
+// вставки сохраняет последовательность шагов, от которой зависит «Дальше».
 function childrenOf(db, parentIds, { onlySubtasks = false } = {}) {
   const rows = [];
   for (let start = 0; start < parentIds.length; start += 500) {
@@ -39,7 +41,7 @@ function childrenOf(db, parentIds, { onlySubtasks = false } = {}) {
     rows.push(...db.prepare(`SELECT c.id, c.parent_capture_id AS parent_id, c.user_id, c.created_at, i.classification_json,
       (SELECT origin FROM capture_jobs j WHERE j.capture_id=c.id ORDER BY j.created_at LIMIT 1) AS origin
       FROM captures c JOIN interpretations i ON i.capture_id=c.id AND i.status='active'
-      WHERE c.parent_capture_id IN (${slice.map(() => '?').join(',')}) AND c.deleted_at IS NULL${onlySubtasks ? ' AND c.subtask=1' : ''} ORDER BY c.created_at, c.id`).all(...slice));
+      WHERE c.parent_capture_id IN (${slice.map(() => '?').join(',')}) AND c.deleted_at IS NULL${onlySubtasks ? ' AND c.subtask=1' : ''} ORDER BY c.created_at, c.rowid`).all(...slice));
   }
   return rows;
 }

@@ -13,6 +13,7 @@ import request from 'supertest';
 import { createApp } from '../server/index.js';
 import { fakeModelService, fakeModelClassification } from './helpers/fake-model.js';
 import { authed } from './helpers/auth.js';
+import { createAiService } from '../server/ai.js';
 import { normalizeClassification } from '../server/classifier.js';
 
 const RAW = [
@@ -236,4 +237,74 @@ test('родитель пачки после перезапуска прилож
   const second = createApp({ aiService: fakeModelService(), databasePath });
   const parent = (await authed(second).get(`/api/captures/${created.body.entry.id}`).expect(200)).body.entry;
   assert.deepEqual(parent.projections.map(projection => projection.id), created.body.entry.projections.map(projection => projection.id), 'восстановление проекций не плодит второе туду');
+});
+
+const firstStep = 'Сверить с Анной расходы за месяц';
+const lastStep = 'Написать Игорю';
+const goal = 'Согласовать расходы за месяц';
+const reminder = 'Напомни завтра в 11 сверить с Анной расходы за месяц и по итогам написать Игорю';
+const now = () => new Date('2026-08-21T10:00:00Z');
+
+function reminderApp({ actions, followUp = null, stepGoal = goal }) {
+  const candidate = {
+    summary: firstStep, stepGoal,
+    entities: { projects: [], people: ['Анна', 'Игорь'], when: { date: '2026-08-22', time: '11:00' }, followUp },
+    proposedActions: actions.map(title => ({ type: 'task', title })),
+  };
+  const aiService = createAiService({
+    now, env: { PAGENT_AI_PROVIDER: 'gemini' },
+    gemini: { invoke: async () => ({ candidate, model: 'test' }) },
+  });
+  return createApp({ databasePath: ':memory:', aiService, now, timeZone: 'Europe/Samara' });
+}
+
+for (const [variant, answer] of [
+  ['оба шага', { actions: [firstStep, lastStep], followUp: lastStep }],
+  ['первый шаг в заголовке', { actions: [lastStep] }],
+  ['второй шаг только в followUp', { actions: [], followUp: lastStep }],
+]) {
+  test(`одно напоминание с общей целью: ${variant}`, async () => {
+    const api = authed(reminderApp(answer));
+    const { entry, parts } = (await api.post('/api/captures').send({ raw: reminder }).expect(201)).body;
+    assert.equal(entry.interpretation.classification.summary, goal);
+    assert.equal(entry.interpretation.classification.entities.followUp, null);
+    assert.deepEqual(parts.map(part => part.title), [firstStep, lastStep]);
+    const tree = (await api.get(`/api/captures/${entry.id}/subtasks`).expect(200)).body;
+    assert.deepEqual(tree.nodes.map(node => node.title), [firstStep, lastStep]);
+    assert.equal(tree.next.title, firstStep);
+    assert.deepEqual(tree.nodes.map(node => node.schedule.date), ['2026-08-22', '2026-08-22']);
+    const reminders = (await api.get('/api/reminders/upcoming').expect(200)).body.reminders;
+    assert.deepEqual(reminders.map(item => [item.captureId, item.time]), [[entry.id, '11:00']]);
+  });
+}
+
+test('без общей цели дополнительные дела остаются самостоятельными', async () => {
+  const api = authed(reminderApp({ stepGoal: null, actions: ['Купить продукты', 'Забрать посылку'] }));
+  const { entry, parts } = (await api.post('/api/captures').send({ raw: 'Сверить с Анной расходы за месяц, купить продукты, забрать посылку' }).expect(201)).body;
+  assert.equal(parts.length, 2);
+  for (const part of parts) {
+    const child = (await api.get(`/api/captures/${part.id}`).expect(200)).body.entry;
+    assert.equal(Boolean(child.subtask), false);
+    assert.equal(child.interpretation.classification.entities.schedule.date, '2026-08-21');
+  }
+  assert.equal(entry.interpretation.classification.summary, firstStep);
+});
+
+test('очередь сохраняет порядок шагов и учитывает выбранную вручную дату', async () => {
+  const application = reminderApp({ actions: [lastStep] });
+  const api = authed(application);
+  application.captureJobWorker.start();
+  try {
+    const due = { date: '2026-08-23', time: '12:00', remind: 0 };
+    const queued = await api.post('/api/captures').set('Prefer', 'respond-async')
+      .send({ raw: reminder, due }).expect(202);
+    await eventually(async () => {
+      const job = (await api.get(queued.body.statusUrl).expect(200)).body;
+      assert.equal(job.state, 'succeeded');
+    });
+    const tree = (await api.get(`/api/captures/${queued.body.captureId}/subtasks`).expect(200)).body;
+    assert.deepEqual(tree.nodes.map(node => [node.title, node.schedule.date]), [[firstStep, due.date], [lastStep, due.date]]);
+    const reminders = (await api.get('/api/reminders/upcoming').expect(200)).body.reminders;
+    assert.deepEqual(reminders.map(item => item.remindAt), ['2026-08-23T08:00:00.000Z']);
+  } finally { await application.captureJobWorker.stop(); }
 });

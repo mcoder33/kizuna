@@ -13,6 +13,7 @@ export const classificationSchema=z.object({
     followUp:z.string().max(500).nullable(),
   }),
   additionalTypes:z.array(z.enum(primaryTypes)).max(3).optional().default([]),
+  stepGoal:z.string().max(500).nullable().optional(),
   summary:z.string().min(1).max(500),
   // Описание туду: суть записи 1–3 предложениями. Ложится телом заметки.
   details:z.string().max(1000).optional().default(''),
@@ -97,21 +98,13 @@ function groundedValues(candidates,raw,max){
   return out.slice(0,max);
 }
 
-// Запись часто несёт два разных действия сразу: «созвонились по ВойсОпс…
-// решили допинать бот-детектор и карусель» — это и отчёт о сделанном, и два
-// намерения на будущее. Раньше намерения оставались текстом заметки: тип у
-// записи один, а у второй проекции был бы тот же заголовок, что у первой.
-// Теперь модель называет их отдельно, и из каждого выходит своя запись-дело
-// (см. splitOffActions в server/db.js). Заземление то же, что у остальных
-// сущностей: действие, которого нет в тексте, отбрасывается — выдуманное дело
-// в неизменяемом журнале дороже пропущенного.
 const ACTION_MIN_LENGTH=8;
-function groundedActions(actions,raw,{summary='',followUp=null}={}){
+function groundedActions(actions,raw,{summary='',followUp=null,minLength=ACTION_MIN_LENGTH}={}){
   const out=[];
   const taken=new Set([summary,followUp].filter(Boolean).map(value=>value.trim().toLowerCase()));
   for(const action of actions||[]){
     const title=typeof action?.title==='string'?action.title.trim().slice(0,300):'';
-    if(title.length<ACTION_MIN_LENGTH)continue;
+    if(title.length<minLength)continue;
     // Название дела модель пишет своими словами, как summary: дословности не
     // требуем. Люди — по-прежнему только названные в тексте.
     if(taken.has(title.toLowerCase()))continue;
@@ -122,20 +115,45 @@ function groundedActions(actions,raw,{summary='',followUp=null}={}){
   }
   return out;
 }
-// Действие, отделённое от записи, живёт дальше своей записью-делом: заголовок
-// — дословная фраза человека, проекты наследуются от исходной (речь об одном),
-// люди и срок — нет: срок у намерения не назван, а участники встречи не
-// исполнители дела.
-export function actionClassification(title,parent,now=new Date(),timeZone='Europe/Samara',{details='',people=[]}={}){
+
+// В старых ответах нет stepGoal. Явный null означает самостоятельные дела.
+// У общей цели модель иногда оставляет первый шаг в summary, второй в followUp.
+function splitPlan(parsed, raw, summary, followUp) {
+  if (parsed.stepGoal === undefined) {
+    return { summary, proposedActions: groundedActions(parsed.proposedActions, raw, { summary, followUp }) };
+  }
+  const goal = !parsed.completed && parsed.stepGoal?.trim();
+  if (!goal) {
+    return { summary, asSubtasks: false, proposedActions: groundedActions(parsed.proposedActions, raw, { summary }) };
+  }
+  // У явно названного шага бывает короткий заголовок («Оплатить», «Ответ»).
+  let steps = groundedActions(parsed.proposedActions, raw, { minLength: 1 });
+  if (steps.length < 2) {
+    const first = steps[0]?.title.toLowerCase() === summary.toLowerCase();
+    const pair = first ? [steps[0], { title: followUp }] : [{ title: summary }, steps[0] ?? { title: followUp }];
+    steps = groundedActions(pair, raw, { minLength: 1 });
+  }
+  return steps.length >= 2
+    ? { summary: goal, asSubtasks: true, proposedActions: steps }
+    : { summary, asSubtasks: false, proposedActions: [] };
+}
+
+// Дату общего дела получают только его шаги. Время, повтор и уведомление
+// остаются на родителе, иначе вместо одного напоминания придёт несколько.
+export function actionClassification(title,parent,now=new Date(),timeZone='Europe/Samara',{details='',people=[],subtask=false}={}){
+  const due = parent?.entities?.schedule;
+  const schedule = subtask && due?.date && !due.defaulted
+    ? { ...scheduleFromModel({ date: due.date }, now, timeZone), remind: 'off' }
+    : null;
   const projects=(parent?.entities?.projects||[]).slice(0,6);
   const claims=[
     claim('type','task',true,0.9,'inference','split'),
     claim('projects',projects,projects.length===1,0.8,'fact','split'),
-    claim('schedule',null,false,0,'unknown','split'),
+    claim('schedule',schedule,false,0.8,'inference','split'),
     claim('people',people,false,0.8,'fact','split'),
     claim('followUp',null,false,0,'unknown','split'),
   ];
-  return toTodo({primaryType:'task',summary:title.slice(0,500),details:String(details||'').slice(0,1000),entities:{projects,people:people.slice(0,8),schedule:null,followUp:null},additionalTypes:[],proposedActions:[],completed:false,ambiguity:null,claims,confidence:Object.fromEntries(claims.map(item=>[item.field,item.confidence])),conflicts:{projects:false,schedule:false}},now,timeZone);
+  return toTodo({primaryType:'task',summary:title.slice(0,500),details:String(details||'').slice(0,1000),entities:{projects,people:people.slice(0,8),schedule,followUp:null},additionalTypes:[],proposedActions:[],completed:false,ambiguity:null,claims,confidence:Object.fromEntries(claims.map(item=>[item.field,item.confidence])),conflicts:{projects:false,schedule:false}},now,timeZone);
 }
 
 function claim(field,value,essential,confidence,kind,source){
@@ -189,8 +207,10 @@ export function normalizeClassification(candidate,raw='',now=new Date(),source='
   const doneOn=completed?doneOnFromModel(parsed.entities.when,now,timeZone):null;
   const people=groundedValues(parsed.entities.people,raw,8);
   const projects=groundedValues(parsed.entities.projects,raw,6);
-  const followUp=parsed.entities.followUp&&raw.toLowerCase().includes(parsed.entities.followUp.trim().toLowerCase().slice(0,Math.min(parsed.entities.followUp.trim().length,12)))?parsed.entities.followUp.trim().slice(0,500):null;
+  const nextAction=parsed.entities.followUp&&raw.toLowerCase().includes(parsed.entities.followUp.trim().toLowerCase().slice(0,Math.min(parsed.entities.followUp.trim().length,12)))?parsed.entities.followUp.trim().slice(0,500):null;
   const summary=(parsed.summary||'').trim().slice(0,500)||String(raw).trim().slice(0,500);
+  const plan = splitPlan(parsed, raw, summary, nextAction);
+  const followUp = plan.proposedActions.some(action => action.title.toLowerCase() === nextAction?.trim().toLowerCase()) ? null : nextAction;
   const additionalTypes=[];
   const ambiguity=parsed.ambiguity&&typeof parsed.ambiguity.field==='string'?{field:parsed.ambiguity.field,question:parsed.ambiguity.question||null}:null;
   const claims=[
@@ -200,7 +220,7 @@ export function normalizeClassification(candidate,raw='',now=new Date(),source='
     claim('people',people,false,0.88,'fact',source),
     claim('followUp',followUp,false,0.88,'inference',source),
   ];
-  const out={primaryType,summary,details:(parsed.details||'').trim().slice(0,1000),entities:{projects,people,schedule,followUp,...(doneOn?{doneOn}:{})},additionalTypes,proposedActions:groundedActions(parsed.proposedActions,raw,{summary,followUp}),completed,ambiguity,claims,confidence:Object.fromEntries(claims.map(c=>[c.field,c.confidence])),conflicts:{projects:ambiguity?.field==='projects',schedule:ambiguity?.field==='schedule'}};
+  const out={primaryType,...plan,details:(parsed.details||'').trim().slice(0,1000),entities:{projects,people,schedule,followUp,...(doneOn?{doneOn}:{})},additionalTypes,completed,ambiguity,claims,confidence:Object.fromEntries(claims.map(c=>[c.field,c.confidence])),conflicts:{projects:ambiguity?.field==='projects',schedule:ambiguity?.field==='schedule'}};
   return out;
 }
 
@@ -321,17 +341,14 @@ export function makeProjections(captureId,c,undoGroupId){return [c.primaryType,.
 export function validateCitations(ids,allowed){return Array.isArray(ids)&&new Set(ids).size===ids.length&&(allowed.size===0?ids.length===0:ids.length>0)&&ids.every(id=>typeof id==='string'&&allowed.has(id))}
 
 export const splitActionsOf = classification => (classification?.proposedActions || []).filter(action => action?.type === 'task' && typeof action.title === 'string');
-// Пачка дел делает родителя контейнером; отчёт «сделал X, надо Y» остаётся закрытым туду.
-// Пачка — это два дела и больше под общим заголовком. Одно отделённое дело при
-// заголовке-деле — не пачка: заголовок и есть первое дело («Уменьшить время
-// перезаливов… / Добавить упоминание в интерфейс»), и контейнер молча прятал
-// его из списков и с доски. Встреча контейнером не бывает никогда: у неё своё
-// время, и отделённое дело её не заменяет.
+// У новых записей есть явная связь шагов. Для прежних разборов сохраняем
+// старое правило: одно дополнительное дело самостоятельно, несколько — пачка.
 export const isContainer = classification => {
   if (classification?.completed === true) return false;
   const actions = splitActionsOf(classification).length;
   if (!actions || classification?.primaryType === 'meeting_event') return false;
-  return !(classification?.primaryType === 'task' && actions === 1);
+  if (classification.primaryType === 'task') return classification.asSubtasks ?? (actions > 1);
+  return true;
 };
 // Сложное дело — пачка под заголовком-делом: родитель остаётся делом, а дела
 // из записи становятся его подзадачами. Пачка из заметки или отчёта — по-прежнему

@@ -72,6 +72,8 @@ test('настоящая схема разбора переживает прив
   assert.equal(text.includes('additionalProperties'), false);
   assert.equal(/"type":\s*\[/.test(text), false, 'составных типов не остаётся');
   assert.equal(converted.properties.entities.properties.when.nullable, true);
+  assert.ok(converted.required.includes('stepGoal'));
+  assert.deepEqual(converted.properties.stepGoal, { type: 'string', nullable: true });
 });
 
 // ── каталог моделей ──────────────────────────────────────────────────────────

@@ -1043,7 +1043,7 @@ function splitOffActions(db, { parentId, classification, provider, model = null,
   const parts = [];
   for (const action of actions) {
     const childId = id(), interpretationId = id(), undoGroupId = id();
-    const childClassification = actionClassification(action.title, classification, new Date(referenceAt), timeZone, { details: action.details, people: action.people });
+    const childClassification = actionClassification(action.title, classification, new Date(referenceAt), timeZone, { details: action.details, people: action.people, subtask });
     db.prepare('INSERT INTO captures(id,raw,modality,occurred_at,created_at,privacy_scope,deleted_at,user_id,parent_capture_id,subtask) VALUES(?,?,?,?,?,?,NULL,?,?,?)')
       .run(childId, action.title, 'text', at, at, 'private', userId, parentId, subtask ? 1 : 0);
     db.prepare('INSERT INTO interpretations VALUES(?,?,?,?,?,?,?,?,?,NULL)')
@@ -1411,7 +1411,7 @@ export function serializeEntry(row) { return { id: row.id, raw: row.raw, occurre
 // («из этой записи завели два дела»), и уведомлению о новой записи, где их
 // можно сразу отменить.
 export function splitPartsOf(db, captureId) {
-  return db.prepare("SELECT c.id, i.classification_json, (SELECT origin FROM capture_jobs j WHERE j.capture_id=c.id ORDER BY j.created_at LIMIT 1) AS origin FROM captures c JOIN interpretations i ON i.capture_id=c.id AND i.status='active' WHERE c.parent_capture_id=? AND c.deleted_at IS NULL ORDER BY c.created_at")
+  return db.prepare("SELECT c.id, i.classification_json, (SELECT origin FROM capture_jobs j WHERE j.capture_id=c.id ORDER BY j.created_at LIMIT 1) AS origin FROM captures c JOIN interpretations i ON i.capture_id=c.id AND i.status='active' WHERE c.parent_capture_id=? AND c.deleted_at IS NULL ORDER BY c.created_at, c.rowid")
     .all(captureId).map(part => { const classification = JSON.parse(part.classification_json); return { id: part.id, title: classification.summary, type: part.origin === 'outcome' ? 'outcome_decision' : classification.primaryType }; });
 }
 export function fullEntry(db, row) { const entry = serializeEntry(row); entry.note = activeNote(db, row.id); entry.attachments = attachmentsFor(db, row.id); entry.projections = db.prepare("SELECT * FROM projections WHERE capture_id=? AND status='active' ORDER BY created_at").all(row.id).map(p => ({ id:p.id,type:p.projection_type,payload:JSON.parse(p.payload_json),undoGroupId:p.undo_group_id,completion:completionState(db,p.id),occurrences:p.projection_type==='task'?occurrencesOf(db,row.id):[],completionCandidate:null }));
