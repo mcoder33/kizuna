@@ -1,11 +1,12 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { Registry, Counter, Gauge, Histogram, collectDefaultMetrics } from '@prometheus-io/client';
+import { CLI_PROVIDER_IDS } from './cli-config.js';
 import { CLIENT_EVENTS } from './client-events.js';
 import { errorFields } from './observability.js';
 
 const seconds = value => Number.isFinite(value) && value >= 0 ? value / 1000 : null;
-const providers = new Set(['fallback','openrouter','openai','codex-cli','claude-cli','gemini']);
+const providers = new Set(CLI_PROVIDER_IDS);
 const provider = value => providers.has(value) ? value : 'other';
 const surface = value => ['web','mac_webview','mac_native'].includes(value) ? value : 'other';
 const source = event => String(event.source || event.surface || '').startsWith('telegram') ? 'telegram' : surface(event.surface || event.source) !== 'other' ? surface(event.surface || event.source) : 'api';

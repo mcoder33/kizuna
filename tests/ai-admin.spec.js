@@ -56,3 +56,25 @@ test('ИИ и расходы находятся только в админист
     await context?.close(); await api.dispose();
   }
 });
+
+test('администратор подключает DeepSeek Flash и видит выбор после перезагрузки', async ({ page, request }) => {
+  await page.goto('/#admin/service/ai');
+  const provider = page.locator('#ai-provider');
+  const flash = provider.locator('option[value="deepseek"]');
+  const key = page.locator('#setting-deepseekKey');
+  try {
+    await expect(flash).toHaveJSProperty('disabled', true);
+    await key.fill('sk-test-only-1234');
+    await key.blur();
+    await expect(page.locator('#state-deepseekKey')).toHaveText('••••1234');
+    await expect(flash).toHaveJSProperty('disabled', false);
+    await provider.selectOption('deepseek');
+    await expect.poll(async () => (await (await request.get('/api/settings')).json()).settings.aiProvider).toBe('deepseek');
+    await page.reload();
+    await expect(provider).toHaveValue('deepseek');
+    await expect(page.locator('#ai-model')).toBeHidden();
+    await expect(key).toHaveValue('');
+  } finally {
+    await request.put('/api/settings', { data: { aiProvider: 'openrouter', deepseekKey: null } });
+  }
+});

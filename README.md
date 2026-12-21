@@ -66,6 +66,8 @@ npm run dev
 
 Open `http://127.0.0.1:3000` and create a local account. The basic mode works without an API key. To have a language model parse your entries, configure a provider. Data is stored in SQLite at `data/pagent.sqlite`.
 
+For a direct connection to DeepSeek Flash, set `DEEPSEEK_API_KEY` and `PAGENT_AI_PROVIDER=deepseek` in `.env`. You can also enter the key and choose **DeepSeek Flash** in the admin panel. The saved provider takes precedence over `.env`. Kizuna tracks token counts for these calls. Their cost is excluded from the monthly dollar limit because the API does not report the amount charged.
+
 ### Tests
 
 ```sh

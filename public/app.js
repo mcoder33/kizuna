@@ -35,6 +35,7 @@ const providerNames = {
   openai: "OpenAI",
   openrouter: "OpenRouter",
   gemini: "Google Gemini",
+  deepseek: "DeepSeek Flash",
   "codex-cli": "Codex CLI",
   "claude-cli": "Claude CLI",
 };
@@ -5695,6 +5696,7 @@ async function bootstrap() {
 const SETTING_FIELDS = [
   "openaiKey",
   "geminiKey",
+  "deepseekKey",
   "openrouterKey",
   "googleClientId",
   "googleClientSecret",
@@ -5715,7 +5717,7 @@ const SETTING_FIELDS = [
   "modelReasoning",
   "monthlyLimitUsd",
 ];
-const SECRET_FIELDS = ["openaiKey", "geminiKey", "openrouterKey", "googleClientSecret", "telegramBotToken"];
+const SECRET_FIELDS = ["openaiKey", "geminiKey", "deepseekKey", "openrouterKey", "googleClientSecret", "telegramBotToken"];
 let appSettings = getLocalePreferences();
 let settingsPreferenceSaveQueue = Promise.resolve();
 let timeZoneSaveRevision = 0;
@@ -5979,8 +5981,8 @@ async function loadSettings() {
   }
 }
 async function saveSettings(patch, { announce = t("Настройки сохранены") } = {}) {
-  const status = document.body.classList.contains('admin-mode') ? $("#admin-settings-status") : $("#settings-status");
-  bindTranslation(status, "Сохраняем…");
+  const message = document.body.classList.contains('admin-mode') ? $("#admin-settings-status") : $("#settings-status");
+  bindTranslation(message, "Сохраняем…");
   const updatedFields = Object.keys(patch);
   const submittedValues = Object.fromEntries(updatedFields.map(name => [name, settingInput(name)?.value]));
   try {
@@ -5988,12 +5990,13 @@ async function saveSettings(patch, { announce = t("Настройки сохра
       await request("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
       { updatedFields, submittedValues },
     );
-    bindTranslation(status, "Сохранено");
+    bindTranslation(message, "Сохранено");
     if (announce) toast(announce);
+    if (Object.hasOwn(patch, "deepseekKey")) status().catch(error => toast(error.message));
     // Новый токен бота — раздел «Telegram» ждёт, пока бот выйдет на связь.
     if (Object.hasOwn(patch, "telegramBotToken")) loadTelegram();
   } catch (error) {
-    status.textContent = "";
+    message.textContent = "";
     toast(error.message);
   }
 }

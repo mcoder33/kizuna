@@ -216,11 +216,12 @@ function migrate(db) {
     // есть хозяин, а войти можно только своей учётной записью.
     migrateUsers(db);
     db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)').run(8, now());
-    // Миграция 9: Google как модель разбора. Список провайдеров зашит в
+    // Миграции 9 и 31: Google и DeepSeek. Список провайдеров зашит в
     // ограничения таблиц, а ALTER TABLE их не меняет — приходится переписывать
     // таблицу копией.
-    for (const table of ['interpretations', 'capture_jobs']) rebuildWithGemini(db, table);
+    for (const table of ['interpretations', 'capture_jobs']) rebuildProviderConstraints(db, table);
     db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)').run(9, now());
+    db.prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)').run(31, now());
     // Миграция 10: доска. Колонки — свои у каждого; раскладка хранит, в какой
     // колонке и на каком месте лежит открытое дело. column_id NULL — «Входящие».
     db.exec(`CREATE TABLE IF NOT EXISTS board_columns (
@@ -400,24 +401,24 @@ function migrateSubtaskFlag(db) {
 // Ограничение переписывается из собственного определения таблицы, а не из
 // зашитой здесь копии: копия разошлась бы с настоящей схемой на первой же новой
 // колонке, и миграция молча потеряла бы её.
-function rebuildWithGemini(db, table) {
+function rebuildProviderConstraints(db, table) {
   const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(table);
-  if (!row?.sql || row.sql.includes("'gemini'")) return false;
-  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL").all(table).map(entry => entry.sql);
+  const missing = ["'gemini'", "'deepseek'"].filter(id => !row.sql.includes(id));
+  if (!missing.length) return;
+  const objects = db.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name=? AND sql IS NOT NULL").all(table).map(entry => entry.sql);
   const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name).join(',');
   const nextSql = row.sql
-    .replaceAll("'openrouter'", "'openrouter','gemini'")
+    .replaceAll("'openrouter'", ["'openrouter'", ...missing].join(','))
     .replace(new RegExp(`CREATE TABLE\\s+\"?${table}\"?`), `CREATE TABLE ${table}_next`);
   db.pragma('foreign_keys = OFF');
   try {
     withImmediateTransaction(db, () => {
       db.exec(nextSql);
       db.exec(`INSERT INTO ${table}_next(${columns}) SELECT ${columns} FROM ${table}; DROP TABLE ${table}; ALTER TABLE ${table}_next RENAME TO ${table};`);
-      for (const sql of indexes) db.exec(sql);
+      for (const sql of objects) db.exec(sql);
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error(`Provider migration broke foreign keys in ${table}.`);
     });
   } finally { db.pragma('foreign_keys = ON'); }
-  if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error(`Gemini provider migration broke foreign keys in ${table}.`);
-  return true;
 }
 // Учётные записи, входы и расход голоса. Пароль хранится только хешем, секрет
 // второго фактора — в открытом виде: проверить код без него нельзя, поэтому

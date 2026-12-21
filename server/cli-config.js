@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const CLI_PROVIDER_IDS = ['fallback', 'openai', 'openrouter', 'gemini', 'codex-cli', 'claude-cli'];
+export const CLI_PROVIDER_IDS = ['fallback', 'openai', 'openrouter', 'gemini', 'deepseek', 'codex-cli', 'claude-cli'];
 const executableNames = { 'codex-cli':'codex', 'claude-cli':'claude' };
 const executableSettings = { 'codex-cli':'PAGENT_CODEX_PATH', 'claude-cli':'PAGENT_CLAUDE_PATH' };
 const modelSettings = { 'codex-cli':'PAGENT_CODEX_MODEL', 'claude-cli':'PAGENT_CLAUDE_MODEL' };
@@ -105,6 +105,11 @@ export function createCliConfig(env = process.env, { exists = fs.existsSync } = 
       model,
     };
   }
+  providers.deepseek = {
+    id: 'deepseek',
+    apiKey: env.DEEPSEEK_API_KEY?.trim() || null,
+    model: 'deepseek-flash',
+  };
   let openrouterModel = null;
   try { openrouterModel = validateRemoteModel(env.PAGENT_OPENROUTER_MODEL); } catch {}
   // Список выбора задаёт только PAGENT_OPENROUTER_MODELS. Модель по умолчанию
@@ -151,9 +156,11 @@ export function createCliConfig(env = process.env, { exists = fs.existsSync } = 
 }
 
 export function publicProviderAvailability(config, openaiEnabled) {
+  const deepseek = config.providers.deepseek;
   const openrouter = config.providers.openrouter || { apiKey:null, model:null, allowedModels:[] };
   return {
     fallback: { configured:true, available:true },
+    deepseek: { configured: Boolean(deepseek?.apiKey), available: Boolean(deepseek?.apiKey), model: deepseek?.model },
     openai: { configured:Boolean(openaiEnabled), available:Boolean(openaiEnabled) },
     openrouter: { configured:Boolean(openrouter.apiKey), available:Boolean(openrouter.apiKey), model:openrouter.model, models:[...openrouter.allowedModels] },
     gemini: (() => { const g = config.providers.gemini || { apiKey:null, model:null, allowedModels:[] }; return { configured:Boolean(g.apiKey), available:Boolean(g.apiKey), model:g.model, models:[...g.allowedModels] }; })(),

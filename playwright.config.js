@@ -50,6 +50,7 @@ export default defineConfig({
           'PAGENT_OPENROUTER_MODELS=fake/fast,fake/deep',
           'PAGENT_OPENROUTER_TIMEOUT_MS=30000',
           'OPENAI_API_KEY=',
+          'DEEPSEEK_API_KEY=',
           // Голосовые ключи тоже гасим: с ключом в локальном .env заглушечный
           // режим разговора уходил бы в настоящую сеть и прогон переставал бы
           // быть детерминированным.
