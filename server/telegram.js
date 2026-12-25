@@ -279,13 +279,15 @@ export function resultText({ state, classification = null, parts = [], captureGo
   return lines.join('\n');
 }
 
+const publicTelegramHost = host => host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.includes(':');
+
 // Кнопка к записи. Telegram не принимает в кнопках адреса без https и
 // локальные — с ними не ушёл бы и сам ответ.
 function openButton(appUrl, captureId, locale = 'ru') {
   if (!appUrl || !/^https:\/\//i.test(appUrl)) return undefined;
   try {
     const host = new URL(appUrl).hostname;
-    if (host === 'localhost' || /^[\d.]+$/.test(host) || host.includes(':')) return undefined;
+    if (!publicTelegramHost(host)) return undefined;
   } catch { return undefined; }
   return { inline_keyboard: [[{ text: translate(locale, 'Открыть в Кизуне'), url: `${appUrl.replace(/\/+$/, '')}/#today?open=${captureId}` }]] };
 }
@@ -736,17 +738,32 @@ export function createTelegramService({
     return { configured: true, state: key === loopToken ? state : 'connecting', bot: known, error: key === loopToken ? lastError : null };
   }
 
+  function notificationButton(link, route, { publicOnly = false } = {}) {
+    if (!route) return {};
+    let base;
+    try { base = new URL(link.app_url); } catch { return {}; }
+    if (base.protocol !== 'https:' || base.username || base.password) return {};
+    if (publicOnly && !publicTelegramHost(base.hostname)) return {};
+    const url = new URL(route, base.origin).href;
+    const text = translate(userLocale(db, link.user_id), 'Открыть в Кизуне');
+    return { reply_markup: { inline_keyboard: [[{ text, url }]] } };
+  }
+
   async function sendAdminNotification({ userId, chatId, text, url }) {
     const user = db.prepare('SELECT role,status FROM users WHERE id=?').get(userId);
     const link = db.prepare('SELECT * FROM telegram_links WHERE user_id=?').get(userId);
     if (user?.role !== 'admin' || user.status !== 'active' || link?.chat_id !== chatId)
       throw Object.assign(new Error('Admin Telegram link is unavailable'), { status: 403 });
-    let buttonUrl = null;
-    try {
-      const base = new URL(link.app_url);
-      if (base.protocol === 'https:' && !base.username && !base.password && /^\/#admin\//.test(url)) buttonUrl = new URL(url, base.origin).href;
-    } catch {}
-    return say(chatId, text, null, buttonUrl ? { reply_markup: { inline_keyboard: [[{ text: translate(userLocale(db, userId), 'Открыть в Кизуне'), url: buttonUrl }]] } } : {});
+    return say(chatId, text, null, notificationButton(link, /^\/#admin\//.test(url) ? url : null));
   }
-  return { start, stop, reconfigure, status, linkOf, createLink, unlink, answer, pollOnce, flush, ensureBot, catchUp, sendAdminNotification, menuRouter, tick:dayDelivery.tick };
+
+  async function sendPersonalNotification(userId, { title, body, url }) {
+    if (!token()) return;
+    const link = db.prepare(`SELECT l.* FROM telegram_links l JOIN users u ON u.id=l.user_id
+      WHERE l.user_id=? AND u.status='active' AND l.chat_id=l.telegram_id`).get(userId);
+    if (!link) return;
+    const route = typeof url === 'string' && /^\/#[a-z]/.test(url) ? url : null;
+    return say(link.chat_id, [title, body].filter(Boolean).join('\n\n'), null, notificationButton(link, route, { publicOnly: true }));
+  }
+  return { start, stop, reconfigure, status, linkOf, createLink, unlink, answer, pollOnce, flush, ensureBot, catchUp, sendAdminNotification, sendPersonalNotification, menuRouter, tick:dayDelivery.tick };
 }

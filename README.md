@@ -31,7 +31,7 @@ You don't have to read the rest of this page to run your own Kizuna. Give the re
 
 ## When a thought comes on the go
 
-**In Telegram**, forward a message to the connected bot to turn it into a task. You can find it later right in the chat. [How search works](docs/telegram-task-search.md)
+**In Telegram**, forward a message to the connected bot to turn it into a task. You can find it later right in the chat. Once connected, the bot automatically sends alerts enabled in the **Phone** column. You can turn them off under **Settings → Notifications → Telegram notifications**. [How search works](docs/telegram-task-search.md)
 
 **On a Mac**, press ⌘⇧Space while Kizuna is running. A small capture window opens, and the task appears in the same planner. [Download Kizuna for Mac](https://yourkizuna.com/public/mac-download.html)
 

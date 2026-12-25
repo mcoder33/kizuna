@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/index.js';
 import { entitiesToMarkdown, composeCapture, resultText, BOT_AVATAR_PATH } from '../server/telegram.js';
+import { notify, wakeSnoozed } from '../server/notifications.js';
 import { authed } from './helpers/auth.js';
 import { fakeModelService } from './helpers/fake-model.js';
 import { createFakeTelegram } from './helpers/fake-telegram.js';
@@ -20,9 +21,9 @@ for (const name of ['PAGENT_TELEGRAM_BOT_TOKEN', 'PAGENT_TELEGRAM_API_BASE', 'PA
 const NOW = new Date('2031-09-24T09:00:00Z'); // 13:00 в Самаре
 const unix = date => Math.floor(date.getTime() / 1000);
 
-function fixture({ now = () => NOW, databasePath, fake = createFakeTelegram(), telegramOptions = {}, publicUrl } = {}) {
+function fixture({ now = () => NOW, databasePath, fake = createFakeTelegram(), telegramOptions = {}, publicUrl, pushTransport, audit } = {}) {
   const file = databasePath || path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pagent-telegram-')), 'test.sqlite');
-  const app = createApp({ aiService: fakeModelService({ now }), databasePath: file, now, securityOptions: { publicUrl }, telegramFetch: fake.fetch, telegramOptions: { groupWindowMs: 0, ...telegramOptions } });
+  const app = createApp({ aiService: fakeModelService({ now }), databasePath: file, now, securityOptions: { publicUrl }, telegramFetch: fake.fetch, pushTransport, audit, telegramOptions: { groupWindowMs: 0, ...telegramOptions } });
   return { app, api: authed(app), fake, db: app.database, databasePath: file };
 }
 async function eventually(assertion, timeout = 3000) {
@@ -49,6 +50,169 @@ async function deliver(app) {
   await app.telegram.flush({ force: true });
 }
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+
+test('a personal notification goes to the linked personal chat with a localized app button', async () => {
+  const ctx = fixture({ publicUrl: 'https://kizuna.example.com' });
+  await ctx.api.put('/api/settings').send({ locale: 'en' }).expect(200);
+  await connect(ctx, { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'kizuna.example.com' } });
+  const userId = ctx.api.user.id;
+  const message = { title: 'Call Alice', body: 'Today, 11:00', url: '/#today?open=example' };
+
+  await ctx.app.telegram.sendPersonalNotification(userId, message);
+  const sent = ctx.fake.said().at(-1);
+  assert.equal(sent.chatId, ctx.fake.user.id);
+  assert.equal(sent.text, 'Call Alice\n\nToday, 11:00');
+  assert.deepEqual(sent.markup, { inline_keyboard: [[{ text: 'Open in Kizuna', url: 'https://kizuna.example.com/#today?open=example' }]] });
+
+  for (const url of ['https://external.example/#today', '//external.example/#today', '/login', '/#']) {
+    await ctx.app.telegram.sendPersonalNotification(userId, { ...message, url });
+    assert.equal(ctx.fake.said().at(-1).markup, null);
+  }
+  for (const appUrl of ['http://kizuna.example.com', 'https://user@kizuna.example.com', 'https://user:secret@kizuna.example.com', 'https://localhost', 'https://127.0.0.1', 'https://[::1]']) {
+    ctx.db.prepare('UPDATE telegram_links SET app_url=? WHERE user_id=?').run(appUrl, userId);
+    await ctx.app.telegram.sendPersonalNotification(userId, message);
+    assert.equal(ctx.fake.said().at(-1).markup, null, appUrl);
+  }
+});
+
+test('a personal notification skips unlinked, inactive and non-personal destinations and a missing bot', async () => {
+  const ctx = fixture();
+  const other = authed(ctx.app, { email: 'unlinked@kizuna.test', role: 'user' });
+  await connect(ctx);
+  const notifyUser = userId => ctx.app.telegram.sendPersonalNotification(userId, { title: 'Private notification' });
+  const userId = ctx.api.user.id;
+  const baseline = ctx.fake.sent.length;
+  await notifyUser(other.user.id);
+  assert.equal(ctx.fake.sent.length, baseline);
+
+  ctx.db.prepare("UPDATE users SET status='blocked' WHERE id=?").run(userId);
+  await notifyUser(userId);
+  assert.equal(ctx.fake.sent.length, baseline);
+  ctx.db.prepare("UPDATE users SET status='active' WHERE id=?").run(userId);
+
+  ctx.db.prepare('UPDATE telegram_links SET chat_id=-100000 WHERE user_id=?').run(userId);
+  await notifyUser(userId);
+  assert.equal(ctx.fake.sent.length, baseline);
+  ctx.db.prepare('UPDATE telegram_links SET chat_id=telegram_id WHERE user_id=?').run(userId);
+
+  await ctx.api.put('/api/settings').send({ telegramBotToken: '' }).expect(200);
+  await notifyUser(userId);
+  assert.equal(ctx.fake.sent.length, baseline);
+});
+
+test('an admin Telegram alert requires the linked chat and only opens admin routes', async () => {
+  const ctx = fixture({ publicUrl: 'https://kizuna.example.com' });
+  await connect(ctx);
+  const baseline = ctx.fake.sent.length;
+  const chatId = ctx.fake.user.id;
+  const message = { userId: ctx.api.user.id, text: 'Admin notification', url: '/#today' };
+
+  await assert.rejects(ctx.app.telegram.sendAdminNotification({ ...message, chatId: chatId + 1 }), { status: 403 });
+  assert.equal(ctx.fake.sent.length, baseline);
+
+  await ctx.app.telegram.sendAdminNotification({ ...message, chatId });
+  assert.deepEqual(ctx.fake.said().slice(baseline).map(({ chatId, text, markup }) => ({ chatId, text, markup })),
+    [{ chatId, text: message.text, markup: null }]);
+});
+
+test('personal Telegram alerts follow the account setting, phone categories and quiet hours', async () => {
+  const ctx = fixture({ publicUrl: 'https://kizuna.example.com' });
+  await connect(ctx, { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'kizuna.example.com' } });
+  const userId = ctx.api.user.id;
+  const other = authed(ctx.app, { email: 'other@kizuna.test', role: 'user' });
+  const baseline = ctx.fake.sent.length;
+  const emit = (text, extra = {}) => notify(ctx.db, { userId, kind: 'call', text, at: NOW.toISOString(), ...extra });
+  const settings = async api => (await api.get('/api/settings').expect(200)).body.settings;
+
+  assert.equal((await settings(ctx.api)).notifyTelegram, 'on');
+  await ctx.api.put('/api/settings').send({ notifyTelegram: true }).expect(400);
+  await ctx.api.put('/api/settings').send({ locale: 'en' }).expect(200);
+  emit('Появилась встреча', { textTemplate: { source: 'Появилась встреча' }, meta: ['Today'], group: 'same' });
+  emit('Merged row', { group: 'same' });
+  emit('Bell only', { kind: 'event_added' });
+  emit('Reminder', { kind: 'reminder' });
+  emit('Invitation', { kind: 'invite' });
+  await ctx.app.notificationsDelivered();
+
+  const [alert, reminder, invitation] = ctx.fake.said().slice(baseline);
+  assert.equal(ctx.fake.sent.length, baseline + 3);
+  assert.equal(reminder.text, 'Reminder');
+  assert.equal(invitation.text, 'Invitation');
+  assert.equal(alert.text, 'A meeting was added\n\nToday');
+  assert.deepEqual(alert.markup, { inline_keyboard: [[{ text: 'Open in Kizuna', url: 'https://kizuna.example.com/#today' }]] });
+
+  await ctx.api.put('/api/settings').send({ quietHours: '12:00-14:00' }).expect(200);
+  assert.ok(emit('Quiet hours'));
+  await ctx.app.notificationsDelivered();
+  assert.equal(ctx.fake.sent.length, baseline + 3);
+  await ctx.api.put('/api/settings').send({ quietHours: 'off', notifyTelegram: 'off' }).expect(200);
+  assert.equal((await settings(other)).notifyTelegram, 'on');
+  assert.ok(emit('Disabled in settings'));
+  await ctx.app.notificationsDelivered();
+  assert.equal(ctx.fake.sent.length, baseline + 3);
+});
+
+test('a rolled-back notification cannot escape to the linked Telegram chat', async () => {
+  const audit = [];
+  const ctx = fixture({ audit: event => audit.push(event) });
+  await connect(ctx);
+  const baseline = ctx.fake.sent.length;
+  const emit = text => notify(ctx.db, { userId: ctx.api.user.id, kind: 'call', text, at: NOW.toISOString() });
+  const committed = ctx.db.transaction(() => emit('Committed'))();
+  await ctx.app.notificationsDelivered();
+  const { snoozedUntil } = (await ctx.api.post(`/api/notifications/${committed.id}/snooze`).send({ minutes: 1 }).expect(200)).body;
+
+  assert.throws(ctx.db.transaction(() => {
+    emit('Rolled back');
+    assert.equal(wakeSnoozed(ctx.db, new Date(snoozedUntil)), 1);
+    throw new Error('rollback');
+  }), /rollback/);
+  await ctx.app.notificationsDelivered();
+  assert.deepEqual(ctx.fake.said().slice(baseline).map(item => item.text), ['Committed']);
+  assert.equal(audit.some(event => event.event === 'notification_telegram_failed'), false);
+});
+
+test('notification flush waits for Telegram and push even when Telegram rejects the alert', async () => {
+  const fake = createFakeTelegram();
+  const available = fake.fetch;
+  const started = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  const pushed = [];
+  const audit = [];
+  const title = 'Sensitive notification text';
+  fake.fetch = async (url, options) => {
+    if (!url.endsWith('/sendMessage') || JSON.parse(options.body).text !== title) return available(url, options);
+    started.resolve();
+    await proceed.promise;
+    return Response.json({ ok: false, error_code: 403, description: title }, { status: 403 });
+  };
+  const pushTransport = {
+    generateVAPIDKeys: () => ({ publicKey: 'BPUBLIC', privateKey: 'private' }),
+    async sendNotification(subscription, body) { pushed.push(JSON.parse(body)); },
+  };
+  const ctx = fixture({ fake, pushTransport, audit: event => audit.push(event) });
+  await connect(ctx);
+  await ctx.api.put('/api/settings').send({ notifyTelegram: 'on' }).expect(200);
+  await ctx.api.post('/api/push/subscriptions').send({
+    subscription: { endpoint: 'https://push.example/test', keys: { p256dh: 'p'.repeat(40), auth: 'a'.repeat(16) } },
+  }).expect(201);
+
+  notify(ctx.db, { userId: ctx.api.user.id, kind: 'call', text: title, at: NOW.toISOString() });
+  let finished = false;
+  const flush = ctx.app.notificationsDelivered().then(() => { finished = true; });
+  try {
+    await Promise.race([started.promise, flush]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(finished, false, 'flush ждёт окончания отправки Telegram');
+    assert.deepEqual(pushed.map(item => item.title), [title]);
+  } finally {
+    proceed.resolve();
+    await flush;
+  }
+  assert.ok(audit.some(event => event.event === 'notification_telegram_failed' && event.errorCode === '403'));
+  assert.equal(JSON.stringify(audit).includes(title), false);
+  assert.equal(JSON.stringify(audit).includes(fake.token), false);
+});
 
 test('Telegram is linked to a journal by a one-time code from the settings', async () => {
   const ctx = fixture();

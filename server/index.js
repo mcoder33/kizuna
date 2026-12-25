@@ -124,6 +124,7 @@ const SETTINGS = {
   // Уведомления: по какому поводу — за колокольчик, на телефон или никуда
   // (хранится только изменённое), и тихие часы, когда телефон молчит.
   notifyPrefs: { personal:true, check:value => typeof value === 'string' && value.length <= 2000 && validNotifyPrefs(value) },
+  notifyTelegram: { personal:true, check:value => ['on', 'off'].includes(value) },
   quietHours: { personal:true, check:value => typeof value === 'string' && validQuietHours(value) },
   notifyMutedCalendars: { personal:true, check:value => typeof value === 'string' && value.length <= 4000 && validMutedCalendars(value) },
   // Потолок расходов на месяц: считает всё, за что платят деньгами, — вызовы
@@ -138,7 +139,7 @@ const SETTINGS = {
   modelMaxTokens: { env:'PAGENT_MODEL_MAX_TOKENS', admin:true, check:value => /^\d+$/.test(String(value)) && Number(value) >= 256 && Number(value) <= 32000 },
   modelReasoning: { env:'PAGENT_MODEL_REASONING', admin:true, check:value => ['off','low','medium','high'].includes(value) },
 };
-const SETTING_DEFAULTS = { locale:'system', detectedLocale:null, requestedTimeZone:'system', detectedTimeZone:null, notifyPrefs:'{}', notifyMutedCalendars:'[]', quietHours:DEFAULT_QUIET_HOURS, remindDefault:'15', remindHour:'09:00', theme:'system', monthlyLimitUsd:'', modelTemperature:'0', modelMaxTokens:'6000', modelReasoning:'low' };
+const SETTING_DEFAULTS = { locale:'system', detectedLocale:null, requestedTimeZone:'system', detectedTimeZone:null, notifyPrefs:'{}', notifyTelegram:'on', notifyMutedCalendars:'[]', quietHours:DEFAULT_QUIET_HOURS, remindDefault:'15', remindHour:'09:00', theme:'system', monthlyLimitUsd:'', modelTemperature:'0', modelMaxTokens:'6000', modelReasoning:'low' };
 // Личная настройка лежит под своим ключом: у каждого своя строчка, общая
 // таблица одна.
 const personalKey = (userId, name) => `user:${userId}:${name}`;
@@ -308,8 +309,10 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   // Строка ленты уже сохранена; здесь решается, как о ней сказать. В открытые
   // вкладки — событием потока: браузер покажет всплывашку, если повод из тех,
   // что идут на телефон. На телефон — push, только если вкладок нет и сейчас
-  // не тихие часы: у экрана человек и так всё увидит.
+  // не тихие часы: у экрана человек и так всё увидит. В связанный Telegram
+  // отправляем те же поводы, даже когда вкладка открыта.
   const deliveries = new Map();
+  const telegramDeliveries = new Set();
   const notificationView = (row, locale = userLocale(db, row.user_id)) => {
     const view = serializeNotification(row, locale, {timeZone:timeZoneFor(row.user_id),at:now()});
     return { ...view, actors: view.actorIds.map(id => findUserById(db, id)).filter(Boolean).map(user => circles.publicUser(user)) };
@@ -322,6 +325,20 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
     const who = view.actors.length ? view.actors.map(person => person.name).join(' и ') : view.lead || '';
     return { kind: view.kind, title: view.data.pushTitle || [who, view.text].filter(Boolean).join(' '), body: view.data.pushBody || view.meta.join(' · '), tag: `${view.kind}:${view.id}`, url: notificationUrl(view) };
   };
+  function queueTelegramNotification(row, message) {
+    if (settingValue(stored, process.env, 'notifyTelegram', row.user_id) !== 'on') return;
+    // Синхронный notify бывает внутри транзакции. Проверяем результат
+    // после её завершения, прежде чем отправлять сообщение за пределы Кизуны.
+    const inTransaction = db.inTransaction;
+    const sending = Promise.resolve().then(() => {
+      if (inTransaction) {
+        const saved = findNotification(db, row.id);
+        if (!saved || saved.snoozed_until) return;
+      }
+      return telegram.sendPersonalNotification(row.user_id, message);
+    }).catch(error => audit({ event: 'notification_telegram_failed', userId: row.user_id, ...errorFields(error) })).finally(() => telegramDeliveries.delete(sending));
+    telegramDeliveries.add(sending);
+  }
   setNotificationSink(db, (row, { merged }) => {
     if (NOTIFICATION_KINDS[row.kind]?.admin) {
       notifyUser(row.user_id, 'administration', { at: now().toISOString() });
@@ -330,12 +347,14 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
     const prefs = notificationPrefs(db, row.user_id)[row.kind];
     const view = notificationView(row);
     notifyUser(row.user_id, 'notification', { notification: view, counts: notificationCounts(db, row.user_id, { scope: 'personal' }), toast: prefs.phone && !merged });
-    const listening = [...journalListeners].some(listener => listener.userId === row.user_id);
-    if (!prefs.phone || merged || listening || isQuiet(quietHoursOf(db, row.user_id), now(), timeZoneFor(row.user_id))) return;
-    const sending = push.send(row.user_id, pushOf(view)).catch(error => audit({ event: 'notification_push_failed', userId: row.user_id, ...errorFields(error) })).finally(() => deliveries.delete(row.id));
+    if (!prefs.phone || merged || isQuiet(quietHoursOf(db, row.user_id), now(), timeZoneFor(row.user_id))) return;
+    const message = pushOf(view);
+    queueTelegramNotification(row, message);
+    if ([...journalListeners].some(listener => listener.userId === row.user_id)) return;
+    const sending = push.send(row.user_id, message).catch(error => audit({ event: 'notification_push_failed', userId: row.user_id, ...errorFields(error) })).finally(() => deliveries.delete(row.id));
     deliveries.set(row.id, sending);
   });
-  app.notificationsDelivered = () => Promise.all([...deliveries.values(), administration?.flush()]);
+  app.notificationsDelivered = () => Promise.all([...deliveries.values(), ...telegramDeliveries, administration?.flush()]);
   const capitalized = value => (value ? value[0].toUpperCase() + value.slice(1) : value);
   function reminderNotification(userId, reminder) {
     const raw = db.prepare('SELECT raw FROM captures WHERE id=?').get(reminder.captureId)?.raw || '';
@@ -420,7 +439,7 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
       try { morningDigest(user, at); } catch (error) { audit({ event: 'digest_failed', userId: user.id, ...errorFields(error) }); }
       try { spendThresholds(user); } catch (error) { audit({ event: 'spend_notice_failed', userId: user.id, ...errorFields(error) }); }
     }
-    await Promise.all([...deliveries.values(), administration?.flush(), telegram?.tick()]);
+    await Promise.all([app.notificationsDelivered(), telegram?.tick()]);
   }
   app.notificationTick = notificationTick;
   app.push = push; app.reminders = reminders; app.reminderWorker = reminderWorker;

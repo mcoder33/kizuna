@@ -104,6 +104,41 @@ test("призыв всплывает в углу открытой вкладк�
   await cleanup(request, anya);
 });
 
+test("уведомления в Telegram включены по умолчанию, а выбор сохраняется после перезагрузки", async ({ page, request }) => {
+  const settingsLoaded = () => page.waitForResponse(response =>
+    response.url().endsWith("/api/settings") && response.request().method() === "GET"
+  );
+  const [initial] = await Promise.all([settingsLoaded(), page.goto("/#settings")]);
+  const telegram = page.getByRole("combobox", { name: "Уведомления в Telegram" });
+  await expect(telegram).toBeVisible();
+  expect((await initial.json()).settings.notifyTelegram).toBe("on");
+  await expect(telegram).toHaveValue("on");
+
+  async function selectAndReload(value, label) {
+    const [saved] = await Promise.all([
+      page.waitForResponse(response =>
+        response.url().endsWith("/api/settings")
+        && response.request().method() === "PUT"
+        && response.request().postDataJSON().notifyTelegram === value
+      ),
+      telegram.selectOption(value),
+    ]);
+    expect(saved.ok()).toBe(true);
+
+    const [loaded] = await Promise.all([settingsLoaded(), page.reload()]);
+    expect((await loaded.json()).settings.notifyTelegram).toBe(value);
+    await expect(telegram).toHaveValue(value);
+    await expect(telegram.locator("option:checked")).toHaveText(label);
+  }
+
+  try {
+    await selectAndReload("off", "Выключены");
+    await selectAndReload("on", "Включены");
+  } finally {
+    await request.put("/api/settings", { data: { notifyTelegram: "on" } });
+  }
+});
+
 // Д «Открыл — убрал»: в ленте только неразобранное. «Очистить» убирает всё,
 // кроме ждущего ответа, «Заглушить» — одну строку или весь повод, и у каждого
 // шага есть «Вернуть».

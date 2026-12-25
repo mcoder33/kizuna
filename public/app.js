@@ -5709,6 +5709,7 @@ const SETTING_FIELDS = [
   "remindDefault",
   "remindHour",
   "quietHours",
+  "notifyTelegram",
   "theme",
   "locale",
   "requestedTimeZone",
