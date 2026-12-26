@@ -335,7 +335,7 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
         const saved = findNotification(db, row.id);
         if (!saved || saved.snoozed_until) return;
       }
-      return telegram.sendPersonalNotification(row.user_id, message);
+      return telegram.sendPersonalNotification(row.user_id, message, row);
     }).catch(error => audit({ event: 'notification_telegram_failed', userId: row.user_id, ...errorFields(error) })).finally(() => telegramDeliveries.delete(sending));
     telegramDeliveries.add(sending);
   }
@@ -534,6 +534,7 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   telegram = createTelegramService({
     db, now, audit,
     canAccessDaySummary: createTelegramDaySummaryAccess(),
+    completeTask, onReminderChanged: userId => countsChanged(userId),
     prepareReportImage: input => reportImages.prepare(input),
     onSettingsChanged: () => { stored = readSettings(db); },
     token: () => environment().PAGENT_TELEGRAM_BOT_TOKEN || null,
@@ -835,7 +836,29 @@ export function createApp({ databasePath = process.env.PAGENT_DB_PATH || path.jo
   // Дело, возвращённое в работу, должно оказаться в «Сегодня»: у «сделал X» срока не было,
   // а признак completed в разборе держал бы его в «Что делал».
   const reopenIntoToday=(captureId,userId)=>{const active=getAggregate(db,captureId);if(!active)return;const classification=JSON.parse(active.classification_json);const has=Boolean(classification.entities?.schedule?.date);if(!classification.completed&&has)return;const at=now();const schedule=has?classification.entities.schedule:{...scheduleFromModel({date:currentDate(at,timeZoneFor(userId))},at,timeZoneFor(userId)),defaulted:true};replaceInterpretation(db,captureId,{...classification,completed:false,entities:{...classification.entities,schedule}},'manual',null,shouldMaterializeProjections(classification),null,{timeZone:timeZoneFor(userId)});};
-  app.post('/api/projections/:id/complete',(req,res,next)=>{try{if(!validProjectionId(req.params.id))return res.status(400).json({error:{code:'invalid_projection_id',message:'Некорректный идентификатор проекции.'}});if(projectionOwner(db,req.params.id)!==req.user.id&&!mayComplete(req,req.params.id))return res.status(404).json({error:{code:'not_found',message:'Проекция не найдена.'}});if(req.body?.occurrence!==undefined){const done=completeOccurrence(db,req.params.id,req.body.occurrence,{timeZone:requestTimeZone(req)});if(done.error)return completionError(res,done.error);notifyJournal('completion');return res.json({projectionId:req.params.id,occurrence:done.occurrence,changed:done.changed});}const result=completeProjection(db,req.params.id);if(result.error)return completionError(res,result.error);circles.noteCompletion(db,result.projection.capture_id,true);dismissReminders(result.projection.capture_id);notifyCircle(result.projection.capture_id);notifyJournal('completion');res.json({projectionId:result.projection.id,completion:result.completion,changed:result.changed});}catch(error){next(error);}});
+  function completeTask(projectionId, occurrence, timeZone) {
+    if (occurrence !== undefined) {
+      const done = completeOccurrence(db, projectionId, occurrence, { timeZone });
+      if (!done.error) notifyJournal('completion');
+      return done;
+    }
+    const result = completeProjection(db, projectionId);
+    if (!result.error) {
+      circles.noteCompletion(db, result.projection.capture_id, true);
+      dismissReminders(result.projection.capture_id);
+      notifyCircle(result.projection.capture_id);
+      notifyJournal('completion');
+    }
+    return result;
+  }
+  app.post('/api/projections/:id/complete',(req,res,next)=>{try{
+    const projectionId = req.params.id;
+    if (!validProjectionId(projectionId)) return res.status(400).json({error:{code:'invalid_projection_id',message:'Некорректный идентификатор проекции.'}});
+    if (projectionOwner(db,projectionId)!==req.user.id && !mayComplete(req,projectionId)) return res.status(404).json({error:{code:'not_found',message:'Проекция не найдена.'}});
+    const result = completeTask(projectionId, req.body?.occurrence, requestTimeZone(req));
+    if (result.error) return completionError(res, result.error);
+    res.json({ projectionId, occurrence:result.occurrence, completion:result.completion, changed:result.changed });
+  }catch(error){next(error);}});
   app.post('/api/projections/:id/undo-complete',(req,res,next)=>{try{if(!validProjectionId(req.params.id))return res.status(400).json({error:{code:'invalid_projection_id',message:'Некорректный идентификатор проекции.'}});if(projectionOwner(db,req.params.id)!==req.user.id&&!mayComplete(req,req.params.id))return res.status(404).json({error:{code:'not_found',message:'Проекция не найдена.'}});if(req.body?.occurrence!==undefined){const undone=undoOccurrence(db,req.params.id,req.body.occurrence,{timeZone:requestTimeZone(req)});if(undone.error)return completionError(res,undone.error);notifyJournal('completion');return res.json({projectionId:req.params.id,occurrence:null,changed:undone.changed});}const result=undoProjectionCompletion(db,req.params.id);if(!result.error)circles.noteCompletion(db,result.projection.capture_id,false);if(!result.error&&result.changed)reopenIntoToday(result.projection.capture_id,req.user.id);if(!result.error)notifyCircle(result.projection.capture_id);if(result.error)return completionError(res,result.error);notifyJournal('completion');res.json({projectionId:result.projection.id,completion:result.completion,changed:result.changed});}catch(error){next(error);}});
   // Подзадач в списке нет (они у родителя счётчиком subtasks {done,total}), а у записи с подзадачами он есть.
   app.get('/api/entries',(req,res)=>{const viewZone=deviceTimeZone(req,res); const limit=Math.min(Math.max(Number(req.query.limit)||40,1),100); const page=listEntries(db,{cursor:typeof req.query.cursor==='string'?req.query.cursor:null,limit,userId:req.user.id}); withSubtaskCounts(db,page.entries,req.user.id,{today:todayIn(viewZone,now())}); res.json(page); });

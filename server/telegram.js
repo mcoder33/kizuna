@@ -30,6 +30,7 @@ import { readSettings, writeSettings } from './db.js';
 import { describeRepeat } from './repeat.js';
 import { dateInZone, shiftDate } from './reports.js';
 import { reviewDay } from './day-review.js';
+import { installReminderActions, rememberReminderMessage, reminderKeyboard, taskForReminder } from './telegram-reminders.js';
 import { createTelegramDayDelivery } from './telegram-day-delivery.js';
 import { createTelegramDaySummaryRouter, DAY_SUMMARY_COMMANDS } from './telegram-day-summary.js';
 import { sendTelegramReport, createTelegramReportPacer } from './telegram-report-message.js';
@@ -316,6 +317,8 @@ export function createTelegramService({
   dayReview = input => reviewDay(db,input),
   finalDayReview = input => reviewDay(db,input),
   onSettingsChanged = () => {},
+  completeTask,
+  onReminderChanged,
   summaryBatchSize = 40,
   prepareReportImage = async () => null,
   reportRetrySleep,
@@ -456,7 +459,13 @@ export function createTelegramService({
     sendPhoto:(chatId,file,extra)=>call('sendPhoto',{chat_id:chatId,photo:'attach://report',...extra},{files:{report:file}}),
     stillAllowed:()=>Boolean(generation===reportGeneration&&key&&token()===key&&currentBinding(link)&&canAccessDaySummary(link.user_id)&&(!stillAllowed||stillAllowed())),audit:note,sleep:reportRetrySleep,pace:paceReportSend});
   };
-  const menuRouter=createTelegramDaySummaryRouter({db,canAccess:canAccessDaySummary,now,timeZone,review:dayReview,finalReview:finalDayReview,authorize:authorizeMessage,currentBinding,prepareReportImage,sendReport,send:(chatId,text,extra)=>say(chatId,text,null,extra),edit:(chatId,messageId,text,extra)=>call('editMessageText',{chat_id:chatId,message_id:messageId,text,...extra}),acknowledge:id=>call('answerCallbackQuery',{callback_query_id:id}),onSettingsChanged});
+  const edit = (chatId,messageId,text,extra)=>call('editMessageText',{chat_id:chatId,message_id:messageId,text,...extra});
+  const menuRouter=createTelegramDaySummaryRouter({db,canAccess:canAccessDaySummary,now,timeZone,review:dayReview,finalReview:finalDayReview,authorize:authorizeMessage,currentBinding,prepareReportImage,sendReport,send:(chatId,text,extra)=>say(chatId,text,null,extra),edit,acknowledge:id=>call('answerCallbackQuery',{callback_query_id:id}),onSettingsChanged});
+  function personalButton(link, url) {
+    const route = typeof url === 'string' && /^\/#[a-z]/.test(url) ? url : null;
+    return notificationButton(link, route, { publicOnly: true }).reply_markup;
+  }
+  installReminderActions({ db, menuRouter, now, timeZone, completeTask, onReminderChanged, openButton: personalButton, edit });
   async function setupPrivateCommands(link) {
     if (!link || !currentBinding(link) || String(link.chat_id) !== String(link.telegram_id)) return;
     const scope = { type: 'chat', chat_id: link.chat_id };
@@ -757,13 +766,26 @@ export function createTelegramService({
     return say(chatId, text, null, notificationButton(link, /^\/#admin\//.test(url) ? url : null));
   }
 
-  async function sendPersonalNotification(userId, { title, body, url }) {
+  function coveredByReport(link, row, schedule) {
+    if (!row || row.snooze_count) return false;
+    const morning = row.kind === 'digest' || (schedule && !schedule.time);
+    return morning && dayDelivery.coversMorning(link);
+  }
+
+  async function sendPersonalNotification(userId, { title, body, url }, row) {
     if (!token()) return;
     const link = db.prepare(`SELECT l.* FROM telegram_links l JOIN users u ON u.id=l.user_id
       WHERE l.user_id=? AND u.status='active' AND l.chat_id=l.telegram_id`).get(userId);
     if (!link) return;
-    const route = typeof url === 'string' && /^\/#[a-z]/.test(url) ? url : null;
-    return say(link.chat_id, [title, body].filter(Boolean).join('\n\n'), null, notificationButton(link, route, { publicOnly: true }));
+    const schedule = row?.kind === 'reminder' && JSON.parse(row.data_json).reminderSchedule;
+    if (coveredByReport(link, row, schedule)) return;
+    const open = personalButton(link, url);
+    const task = schedule && !schedule.meeting;
+    if (task && row.snooze_count && !taskForReminder(db, row, schedule)) return;
+    const markup = task ? reminderKeyboard(row.id, userLocale(db, userId), open) : open;
+    const sent = await say(link.chat_id, [title, body].filter(Boolean).join('\n\n'), null, { reply_markup: markup });
+    if (task) rememberReminderMessage(db, row, link, sent.message_id);
+    return sent;
   }
   return { start, stop, reconfigure, status, linkOf, createLink, unlink, answer, pollOnce, flush, ensureBot, catchUp, sendAdminNotification, sendPersonalNotification, menuRouter, tick:dayDelivery.tick };
 }

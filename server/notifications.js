@@ -139,6 +139,8 @@ export function migrateNotifications(db) {
   // Строка остаётся до чистки — «Вернуть» возвращает её на место.
   const columns = new Set(db.prepare('PRAGMA table_info(notifications)').all().map(column => column.name));
   if (!columns.has('dismissed_at')) db.exec('ALTER TABLE notifications ADD COLUMN dismissed_at TEXT');
+  // Кнопки действуют только у последнего сообщения этого напоминания.
+  if (!columns.has('telegram_reminder')) db.exec('ALTER TABLE notifications ADD COLUMN telegram_reminder TEXT');
   // Сколько раз строку уже откладывали: от этого зависит следующий срок.
   if (!columns.has('snooze_count')) db.exec('ALTER TABLE notifications ADD COLUMN snooze_count INTEGER NOT NULL DEFAULT 0');
 }
@@ -227,7 +229,7 @@ export function serializeNotification(row, locale = 'ru', {timeZone = null, at =
     meta[1] = translate(locale,schedule.meeting ? 'встреча' : 'дело');
     const kind = translate(locale,schedule.meeting ? 'Встреча' : 'Дело');
     const count = template?.lead?.params?.count ?? schedule.leadMinutes;
-    const lead = count === null ? null : count === 0 ? translate(locale,'сейчас') : translate(locale,'через {count} мин',{count});
+    const lead = count === null || count < 0 ? null : count === 0 ? translate(locale,'сейчас') : translate(locale,'через {count} мин',{count});
     rest.pushBody = `${kind} · ${when}${lead ? ` · ${lead}` : ''}`;
   }
   let text = render('text') ?? row.text;
@@ -344,8 +346,12 @@ export function snoozeNotification(db, userId, id, minutes, at = new Date()) {
   const startAt = Date.parse(JSON.parse(row.data_json || '{}').startAt || '');
   const wake = at.getTime() + span * 60000;
   const until = new Date(startAt > at.getTime() && startAt < wake ? startAt : wake).toISOString();
-  db.prepare('UPDATE notifications SET snoozed_until=?, read_at=?, snooze_count=snooze_count+1 WHERE id=?').run(until, at.toISOString(), id);
+  snoozeUntil(db, row, until, at);
   return { snoozedUntil: until, minutes: span };
+}
+export function snoozeUntil(db, row, until, at) {
+  db.prepare('UPDATE notifications SET snoozed_until=?, read_at=?, snooze_count=snooze_count+1, telegram_reminder=NULL WHERE id=?')
+    .run(until, at.toISOString(), row.id);
 }
 export function wakeSnoozed(db, at = new Date(), refresh = row => row) {
   const due = db.prepare('SELECT * FROM notifications WHERE snoozed_until IS NOT NULL AND snoozed_until<=? AND dismissed_at IS NULL').all(at.toISOString());

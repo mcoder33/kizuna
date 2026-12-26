@@ -109,5 +109,14 @@ export function createTelegramDayDelivery({db,canAccess=()=>false,now=()=>new Da
     inFlight=run().catch(error=>{report({event:'telegram_summary_tick_failed',errorCode:error?.code||'tick_error'});throw error;}).finally(()=>{inFlight=null;});
     return inFlight;
   }
-  return{tick};
+  // Напоминания обрабатываются до очередного обхода сводок. Учитываем
+  // и предстоящий отчёт, и уже отправленный в этот же личный чат.
+  function coversMorning(link) {
+    if (!canAccess(link.user_id)) return false;
+    const selection = eligible(link, 'morning');
+    const receipt = receiptOf.get(link.user_id, selection.date, 'morning');
+    if (!receipt) return selection.eligible || selection.reason === 'before_due';
+    return sameReceiptBinding(receipt, link) && ['reserved', 'sent', 'retry'].includes(receipt.status);
+  }
+  return { tick, coversMorning };
 }

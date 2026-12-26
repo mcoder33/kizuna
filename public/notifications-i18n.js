@@ -1,4 +1,12 @@
 const rows = [
+  ['Отложить', 'Snooze', 'Posponer', 'Adiar', 'Verschieben', 'Reporter', '後で通知'],
+  ['15 минут', '15 minutes', '15 minutos', '15 minutos', '15 Minuten', '15 minutes', '15分後'],
+  ['1 час', '1 hour', '1 hora', '1 hora', '1 Stunde', '1 heure', '1時間後'],
+  ['На завтра', 'Tomorrow', 'Mañana', 'Amanhã', 'Morgen', 'Demain', '明日'],
+  ['Напомню {when}', 'I’ll remind you on {when}', 'Te lo recordaré el {when}', 'Vou lembrar você em {when}', 'Ich erinnere dich am {when}', 'Rappel prévu le {when}', '{when} に通知します'],
+  ['Выполнено', 'Done', 'Hecho', 'Concluída', 'Erledigt', 'Terminée', '完了しました'],
+  ['Напоминание отменено', 'Reminder cancelled', 'Recordatorio cancelado', 'Lembrete cancelado', 'Erinnerung abgebrochen', 'Rappel annulé', 'リマインダーをキャンセルしました'],
+  ['Дело уже изменилось', 'This task has changed', 'Esta tarea ha cambiado', 'Esta tarefa foi alterada', 'Diese Aufgabe wurde geändert', 'Cette tâche a changé', 'このタスクは変更されました'],
   [
     "Уведомления в Telegram",
     "Telegram notifications",

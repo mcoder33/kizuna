@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../server/index.js';
 import { entitiesToMarkdown, composeCapture, resultText, BOT_AVATAR_PATH } from '../server/telegram.js';
+import { changeSummaryPreferences } from '../server/telegram-day-summary.js';
 import { notify, wakeSnoozed } from '../server/notifications.js';
 import { authed } from './helpers/auth.js';
 import { fakeModelService } from './helpers/fake-model.js';
@@ -50,6 +51,207 @@ async function deliver(app) {
   await app.telegram.flush({ force: true });
 }
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+
+async function reminderContext(t, start = '2031-09-24T05:00:00Z') {
+  let clock = new Date(start);
+  t.mock.timers.enable({ apis: ['Date'], now: clock.getTime() });
+  const ctx = fixture({ now: () => clock, publicUrl: 'https://kizuna.example.com', telegramOptions: { prepareReportImage: async () => null } });
+  t.after(() => ctx.db.close());
+  await connect(ctx, { headers: { 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': 'kizuna.example.com' } });
+  const add = async (raw, due) => (await ctx.api.post('/api/captures')
+    .send({ raw, due: { date: '2031-09-24', ...due } }).expect(201)).body.entry;
+  const begin = ctx.fake.sent.length;
+  const messages = () => ctx.fake.said().slice(begin).filter(item => item.method === 'sendMessage');
+  return { ...ctx, add, messages, setNow: value => { clock = new Date(value); } };
+}
+
+test('в Telegram утренний отчёт заменяет короткую сводку и отдельные дела без времени', async t => {
+  const { app, api, db, add, messages } = await reminderContext(t);
+  changeSummaryPreferences(db, api.user.id, { type: 'enabled', phase: 'morning', value: true }, { now: new Date('2031-09-23T00:00:00Z') });
+  await add('Заказать лампочки', {});
+  await add('Сверить смету', { time: '09:15', remind: 15 });
+  await app.reminders.tick();
+  await app.notificationTick();
+  assert.equal(messages().length, 2);
+  assert.equal(messages().filter(item => item.text.includes('Заказать лампочки')).length, 1);
+  assert.ok(messages().some(item => item.text.startsWith('Сверить смету')));
+  const feed = (await api.get('/api/notifications').expect(200)).body.notifications;
+  assert.equal(feed.filter(item => item.kind === 'reminder').length, 2);
+  assert.ok(feed.some(item => item.kind === 'digest'));
+});
+
+test('утренний отчёт приходит один раз и при разных часах сводки и напоминаний', async t => {
+  const ctx = await reminderContext(t);
+  const change = patch => changeSummaryPreferences(ctx.db, ctx.api.user.id, patch, { now: new Date('2031-09-23T00:00:00Z') });
+  change({ type: 'enabled', phase: 'morning', value: true });
+  change({ type: 'time', phase: 'morning', value: '10:00' });
+  await ctx.add('Заказать лампочки', {});
+  await ctx.app.reminders.tick();
+  await ctx.app.notificationTick();
+  assert.equal(ctx.messages().length, 0);
+  ctx.setNow('2031-09-24T06:00:00Z');
+  await ctx.app.notificationTick();
+  assert.equal(ctx.messages().length, 1);
+  assert.match(ctx.messages()[0].text, /Заказать лампочки/);
+  ctx.setNow('2031-09-24T08:00:00Z');
+  notify(ctx.db, { userId: ctx.api.user.id, kind: 'digest', text: 'Повторная сводка' });
+  await ctx.app.notificationsDelivered();
+  assert.equal(ctx.messages().length, 1);
+});
+
+test('без утреннего отчёта Telegram сохраняет напоминание и короткую сводку', async t => {
+  const { app, add, messages } = await reminderContext(t);
+  await add('Заказать лампочки', {});
+  await app.reminders.tick();
+  await app.notificationTick();
+  assert.equal(messages().length, 2);
+  assert.ok(messages().some(item => item.text.startsWith('Доброе утро:')));
+  assert.ok(messages().some(item => item.text.startsWith('Заказать лампочки')));
+});
+
+const actionLabels = message => message.markup?.inline_keyboard.flat().map(button => button.text) || [];
+async function press(ctx, message, label, overrides = {}) {
+  const button = message.markup?.inline_keyboard.flat().find(item => item.text === label);
+  assert.ok(button?.callback_data, 'Нет кнопки «' + label + '»');
+  assert.ok(Buffer.byteLength(button.callback_data) <= 64);
+  ctx.fake.pushCallback(button.callback_data, {
+    message: { message_id: message.messageId, chat: { id: message.chatId, type: 'private' }, text: message.text },
+    ...overrides,
+  });
+  const before = ctx.fake.sent.length;
+  await ctx.app.telegram.pollOnce();
+  const replies = ctx.fake.said().slice(before);
+  assert.ok(replies.some(item => item.method === 'answerCallbackQuery'));
+  return replies.find(item => item.method === 'editMessageText');
+}
+
+async function dueTask(t, due = {}) {
+  const ctx = await reminderContext(t, '2031-09-24T09:00:00Z');
+  const task = await ctx.add('Купить лампочки', { time: '13:15', remind: 15, ...due });
+  await ctx.app.reminders.tick();
+  await ctx.app.notificationsDelivered();
+  const alert = ctx.messages()[0];
+  const note = () => ctx.db.prepare("SELECT * FROM notifications WHERE capture_id=? AND kind='reminder'").get(task.id);
+  const entry = async () => (await ctx.api.get('/api/captures/' + task.id).expect(200)).body.entry;
+  return { ...ctx, task, alert, note, entry };
+}
+
+test('дело можно выполнить из личного Telegram один раз, сохранив ссылку на карточку', async t => {
+  const ctx = await dueTask(t);
+  assert.deepEqual(actionLabels(ctx.alert).sort(), ['Отложить', 'Выполнить', 'Отменить', 'Открыть в Кизуне'].sort());
+  const done = await press(ctx, ctx.alert, 'Выполнить');
+  assert.match(done.text, /Выполнено/);
+  assert.deepEqual(actionLabels(done), ['Открыть в Кизуне']);
+  assert.equal((await ctx.entry()).projections.find(item => item.type === 'task').completion.completed, true);
+  assert.ok(ctx.note().dismissed_at);
+  await press(ctx, ctx.alert, 'Выполнить');
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) AS n FROM ledger_events WHERE capture_id=? AND event_type='completed'").get(ctx.task.id).n, 1);
+});
+
+test('нельзя выполнить дело из другого чата, сообщения или после смены привязки', async t => {
+  const ctx = await dueTask(t);
+  const { alert } = ctx;
+  await press(ctx, alert, 'Выполнить', { from: { id: 111 } });
+  await press(ctx, alert, 'Выполнить', { message: { message_id: alert.messageId + 1, chat: { id: alert.chatId, type: 'private' } } });
+  ctx.db.prepare('UPDATE telegram_links SET linked_at=? WHERE user_id=?').run('2031-09-24T09:10:00Z', ctx.api.user.id);
+  await press(ctx, alert, 'Выполнить');
+  assert.equal((await ctx.entry()).projections.find(item => item.type === 'task').completion.completed, false);
+  assert.equal(ctx.note().dismissed_at, null);
+});
+
+test('в Telegram кнопка «Выполнить» закрывает только один день повтора', async t => {
+  const ctx = await dueTask(t, { repeat: { freq: 'daily' } });
+  await press(ctx, ctx.alert, 'Выполнить');
+  const entry = await ctx.entry();
+  assert.deepEqual(entry.interpretation.classification.entities.schedule.skip, ['2031-09-24']);
+  assert.ok(ctx.app.reminders.upcoming(ctx.api.user.id).some(item => item.date === '2031-09-25'));
+});
+
+for (const [label, until] of [['15 минут', '2031-09-24T09:15:00Z'], ['1 час', '2031-09-24T10:00:00Z'], ['На завтра', '2031-09-25T09:00:00Z']]) {
+  test('Telegram позволяет отложить напоминание без изменения срока, вариант «' + label + '»', async t => {
+    const ctx = await dueTask(t);
+    const menu = await press(ctx, ctx.alert, 'Отложить');
+    assert.deepEqual(actionLabels(menu), ['15 минут', '1 час', 'На завтра', 'Назад', 'Открыть в Кизуне']);
+    const result = await press(ctx, menu, label);
+    assert.match(result.text, /Напомню/);
+    assert.equal(ctx.note().snoozed_until, new Date(until).toISOString());
+    assert.equal((await ctx.entry()).interpretation.classification.entities.schedule.time, '13:15');
+    ctx.setNow(until);
+    await ctx.app.notificationTick();
+    const messages = ctx.messages().filter(item => item.text.includes('Купить лампочки'));
+    assert.equal(messages.length, 2);
+    assert.ok(actionLabels(messages[1]).includes('Отложить'));
+    assert.doesNotMatch(messages[1].text, /через -/);
+    await press(ctx, ctx.alert, 'Выполнить');
+    assert.equal(ctx.note().dismissed_at, null);
+    assert.equal(ctx.note().snooze_count, 1);
+  });
+}
+
+test('Telegram позволяет отменить напоминание, не закрывая дело', async t => {
+  const ctx = await dueTask(t);
+  const menu = await press(ctx, ctx.alert, 'Отложить');
+  const back = await press(ctx, menu, 'Назад');
+  assert.deepEqual(actionLabels(back), actionLabels(ctx.alert));
+  const cancelled = await press(ctx, back, 'Отменить');
+  assert.match(cancelled.text, /Напоминание отменено/);
+  assert.ok(ctx.note().dismissed_at);
+  assert.equal((await ctx.entry()).projections.find(item => item.type === 'task').completion.completed, false);
+});
+
+test('Telegram не завершает перенесённое дело по устаревшей кнопке', async t => {
+  const ctx = await dueTask(t);
+  await ctx.api.post('/api/captures/' + ctx.task.id + '/corrections')
+    .send({ patch: { schedule: { date: '2031-09-25', time: '13:15' } } }).expect(200);
+  const edited = await press(ctx, ctx.alert, 'Выполнить');
+  assert.match(edited.text, /Дело уже изменилось/);
+  assert.equal((await ctx.entry()).projections.find(item => item.type === 'task').completion.completed, false);
+});
+
+test('Telegram не присылает отложенное напоминание после переноса дела', async t => {
+  const ctx = await dueTask(t);
+  const menu = await press(ctx, ctx.alert, 'Отложить');
+  await press(ctx, menu, '1 час');
+  await ctx.api.post('/api/captures/' + ctx.task.id + '/corrections')
+    .send({ patch: { schedule: { date: '2031-09-25', time: '13:15' } } }).expect(200);
+  ctx.setNow('2031-09-24T10:00:00Z');
+  await ctx.app.notificationTick();
+  assert.equal(ctx.messages().length, 1);
+});
+
+test('при повторной доставке после перезапуска старая кнопка отложить в Telegram не действует', async t => {
+  const ctx = await dueTask(t);
+  const next = fixture({ databasePath: ctx.databasePath, fake: ctx.fake });
+  t.after(() => next.db.close());
+  const menu = await press(next, ctx.alert, 'Отложить');
+  await press(next, menu, '15 минут');
+  await press(next, menu, '1 час');
+  assert.equal(ctx.note().snoozed_until, '2031-09-24T09:15:00.000Z');
+  assert.equal(ctx.note().snooze_count, 1);
+});
+
+test('Telegram позволяет отложить на завтра по местному времени через смену суток и смещение часов', async t => {
+  const ctx = await reminderContext(t, '2031-03-29T12:00:00Z');
+  await ctx.api.put('/api/settings').send({ requestedTimeZone: 'Europe/Berlin', locale: 'en' }).expect(200);
+  await ctx.add('Позвонить', { date: '2031-03-29', time: '13:15', remind: 15 });
+  await ctx.app.reminders.tick();
+  await ctx.app.notificationsDelivered();
+  const menu = await press(ctx, ctx.messages()[0], 'Snooze');
+  const result = await press(ctx, menu, 'Tomorrow');
+  assert.match(result.text, /remind you/);
+  const wake = ctx.db.prepare("SELECT snoozed_until FROM notifications WHERE kind='reminder'").get();
+  assert.equal(wake.snoozed_until, '2031-03-30T11:00:00.000Z');
+});
+
+test('у встречи остаётся только переход в Кизуну', async t => {
+  const ctx = await reminderContext(t, '2031-09-24T09:00:00Z');
+  const meeting = await ctx.add('Созвон', { time: '13:15', remind: 15 });
+  await ctx.api.post('/api/captures/' + meeting.id + '/corrections')
+    .send({ patch: { primaryType: 'meeting_event', completed: false } }).expect(200);
+  await ctx.app.reminders.tick();
+  await ctx.app.notificationsDelivered();
+  assert.deepEqual(actionLabels(ctx.messages()[0]), ['Открыть в Кизуне']);
+});
 
 test('a personal notification goes to the linked personal chat with a localized app button', async () => {
   const ctx = fixture({ publicUrl: 'https://kizuna.example.com' });
